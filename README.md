@@ -5,7 +5,7 @@
 [![reward](https://make.fun/badge/best-roguelike-deckbuilder-game-20261212-1600/lluohuabi/stardust-deckbuilder/reward.svg)](https://make.fun/bounty/best-roguelike-deckbuilder-game-20261212-1600?utm_source=github&utm_medium=readme&utm_campaign=best-roguelike-deckbuilder-game-20261212-1600)
 
 A roguelike deckbuilder about climbing a star chart with a deck you forge
-as you go. One self-contained HTML file, no build step, no network
+as you go, chaining cards into Stardust Resonance bursts. One self-contained HTML file, no build step, no network
 requests: open `game/index.html` in a desktop browser and play, or serve
 it locally with `node serve.ts` and open http://localhost:8080.
 English by default, one click switches the whole game to Chinese.
