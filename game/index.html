@@ -1,0 +1,1289 @@
+<!DOCTYPE html>
+<!--
+  STARDUST DECK VOYAGE — an original roguelike deckbuilder in one self-contained HTML file.
+  Architecture:
+    1. Presentation .... inline CSS (starfield, foil cards, SVG silhouettes, resonance FX)
+    2. Audio ........... WebAudio-synthesized SFX, no audio assets
+    3. Game data ....... CARDS / CHARS / RELICS / ENEMIES / EVENTS (pure data + effect closures)
+    4. Localization .... STR dictionary + *_META maps; English default, one-click Chinese toggle
+    5. Run state ....... G (run) + G.combat (battle); screens render into #main, RERENDER
+                         replays the current screen after a language switch
+    6. Systems ......... procedural branching map, intent-based combat, status effects,
+                         relics, shop/rest/events, and Stardust Resonance (every 5th card
+                         played erupts for bonus damage + a draw)
+  No external resources, no build step: open the file and play, fully offline.
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Stardust Deck Voyage · 星尘牌旅</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+:root{--gold:#f5c66b;--gold2:#ffe3a3;--ink:#0b1026;--panel:rgba(20,26,54,.88);--line:rgba(245,198,107,.35);--red:#ff6b7a;--green:#6fe3a5;--blue:#6fc3ff;--purple:#c39bff}
+html,body{height:100%}
+body{font-family:"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;background:#070a1c;color:#eef1ff;overflow:hidden;user-select:none}
+#bg{position:fixed;inset:0;background:radial-gradient(1100px 650px at 75% -10%,#3b2a72 0%,transparent 55%),radial-gradient(900px 600px at 8% 110%,#123a5e 0%,transparent 55%),linear-gradient(180deg,#0a0f2e 0%,#070a1c 55%,#0d0a26 100%)}
+#stars{position:fixed;inset:0;pointer-events:none}
+.star{position:absolute;border-radius:50%;background:#fff;animation:tw 2.6s ease-in-out infinite alternate}
+@keyframes tw{from{opacity:.15}to{opacity:.95}}
+#app{position:relative;z-index:2;height:100vh;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:16px;padding:10px 22px;background:linear-gradient(180deg,rgba(10,14,38,.92),rgba(10,14,38,.55));border-bottom:1px solid var(--line);backdrop-filter:blur(6px);flex-wrap:wrap}
+.logo{font-size:24px;font-weight:900;letter-spacing:3px;background:linear-gradient(90deg,var(--gold2),var(--gold),#ff9d6b);-webkit-background-clip:text;background-clip:text;color:transparent}
+.logo small{font-size:11px;letter-spacing:2px;color:#9fb0e8;-webkit-text-fill-color:#9fb0e8;margin-left:8px}
+.stat{display:flex;align-items:center;gap:6px;font-weight:700;font-size:15px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);padding:5px 12px;border-radius:999px}
+.hpbar{width:150px;height:12px;background:#2a1230;border:1px solid rgba(255,255,255,.25);border-radius:99px;overflow:hidden}
+.hpbar i{display:block;height:100%;background:linear-gradient(90deg,#ff5f6d,#ffb36b);transition:width .5s}
+.spacer{flex:1}
+.hbtn{background:rgba(255,255,255,.07);color:#dfe7ff;border:1px solid rgba(255,255,255,.2);padding:6px 14px;border-radius:999px;cursor:pointer;font-size:13px;font-weight:700}
+.hbtn:hover{background:rgba(245,198,107,.2);border-color:var(--gold)}
+main{flex:1;position:relative;overflow:hidden}
+.screen{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;padding:20px;overflow-y:auto}
+.screen.on{display:flex;animation:fadeIn .45s ease}
+@keyframes fadeIn{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+h1.title{font-size:64px;font-weight:900;letter-spacing:10px;text-align:center;background:linear-gradient(180deg,#fff6dd,var(--gold) 55%,#e08a3c);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 6px 24px rgba(245,198,107,.35))}
+.subtitle{text-align:center;color:#b9c6f5;letter-spacing:4px;margin:10px 0 6px;font-size:15px}
+.lore{max-width:640px;text-align:center;color:#93a3d9;line-height:1.9;font-size:14px;margin:14px auto 26px}
+.bigbtn{background:linear-gradient(180deg,#ffd98a,#f0a94e);color:#4a2c05;border:none;font-size:20px;font-weight:900;letter-spacing:4px;padding:16px 58px;border-radius:999px;cursor:pointer;box-shadow:0 10px 30px rgba(240,169,78,.45),inset 0 1px 0 #fff8;transition:.2s}
+.bigbtn:hover{transform:translateY(-2px) scale(1.03);box-shadow:0 16px 38px rgba(240,169,78,.6)}
+.ghostbtn{background:transparent;color:#cdd9ff;border:1px solid rgba(255,255,255,.35);font-size:15px;font-weight:700;padding:12px 34px;border-radius:999px;cursor:pointer;transition:.2s}
+.ghostbtn:hover{border-color:var(--gold);color:var(--gold2)}
+h2.sec{font-size:30px;letter-spacing:6px;color:var(--gold2);margin-bottom:8px;text-shadow:0 4px 18px rgba(0,0,0,.6)}
+.secsub{color:#9fb0e8;margin-bottom:24px;letter-spacing:2px;font-size:14px}
+.row{display:flex;gap:22px;flex-wrap:wrap;justify-content:center;align-items:stretch}
+.char{width:250px;background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:26px 20px;text-align:center;cursor:pointer;transition:.25s;position:relative;overflow:hidden}
+.char::before{content:"";position:absolute;inset:0;background:radial-gradient(300px 180px at 50% -20%,var(--glow),transparent 70%);opacity:.5}
+.char:hover{transform:translateY(-8px);border-color:var(--gold);box-shadow:0 22px 44px rgba(0,0,0,.55)}
+.char .face{display:flex;justify-content:center;line-height:1.15;filter:drop-shadow(0 10px 18px rgba(0,0,0,.6));position:relative}
+.char h3{font-size:23px;letter-spacing:3px;margin:8px 0 2px;position:relative}
+.char .role{color:var(--gold);font-size:13px;letter-spacing:3px;position:relative}
+.char p{color:#aebcf0;font-size:13.5px;line-height:1.8;margin:12px 0;position:relative;min-height:72px}
+.char .meta{font-size:13px;color:#dfe7ff;background:rgba(255,255,255,.06);border-radius:12px;padding:9px;position:relative;line-height:1.8}
+/* map */
+#mapwrap{width:min(920px,96vw);background:rgba(13,18,44,.72);border:1px solid var(--line);border-radius:22px;padding:18px 10px 8px;box-shadow:0 24px 60px rgba(0,0,0,.5)}
+#mapsvg{width:100%;height:auto;display:block}
+.node{cursor:pointer}
+.node circle{transition:.2s}
+.node.avail:hover circle{stroke:#fff;stroke-width:3}
+.node text{pointer-events:none}
+.legend{display:flex;gap:18px;justify-content:center;color:#aebcf0;font-size:13px;padding:10px;flex-wrap:wrap}
+/* combat */
+#combat{justify-content:flex-start;padding:0}
+#arena{flex:1;width:100%;position:relative;display:flex;align-items:flex-end;justify-content:space-between;padding:26px 7vw 8px;min-height:0}
+#arena::after{content:"";position:absolute;left:0;right:0;bottom:0;height:110px;background:linear-gradient(180deg,transparent,rgba(30,20,70,.55));pointer-events:none}
+.fighter{position:relative;z-index:2;text-align:center;width:300px}
+.fighter .body{font-size:118px;display:flex;justify-content:center;line-height:1.1;filter:drop-shadow(0 18px 22px rgba(0,0,0,.65));animation:bob 2.6s ease-in-out infinite}
+@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
+.fighter.hit .body{animation:hitshake .45s}
+@keyframes hitshake{0%{transform:translateX(0)}25%{transform:translateX(-16px) rotate(-4deg)}55%{transform:translateX(12px)}80%{transform:translateX(-6px)}100%{transform:none}}
+.fighter.atk .body{animation:lunge .45s}
+@keyframes lunge{0%{transform:none}40%{transform:translateX(46px) scale(1.06)}100%{transform:none}}
+.fighter.eatk .body{animation:elunge .45s}
+@keyframes elunge{0%{transform:none}40%{transform:translateX(-46px) scale(1.06)}100%{transform:none}}
+.fighter.dead .body{animation:die 1s forwards}
+@keyframes die{to{opacity:0;transform:translateY(40px) rotate(14deg) scale(.7);filter:grayscale(1)}}
+.fname{font-size:19px;font-weight:900;letter-spacing:2px;text-shadow:0 3px 10px #000}
+.fhp{margin:7px auto 5px;width:230px;height:17px;background:#20081f;border:1px solid rgba(255,255,255,.4);border-radius:99px;overflow:hidden;position:relative}
+.fhp i{display:block;height:100%;background:linear-gradient(90deg,#ff5f6d,#ff9a5f);transition:width .5s}
+.fhp span{position:absolute;inset:0;font-size:12px;font-weight:900;line-height:17px;text-shadow:0 1px 3px #000}
+.fhp.hero i{background:linear-gradient(90deg,#37d67a,#a8e063)}
+.badges{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;min-height:26px;margin-top:4px}
+.badge{font-size:12px;font-weight:800;padding:3px 10px;border-radius:999px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.25)}
+.badge.block{background:rgba(111,195,255,.25);border-color:var(--blue)}
+.badge.poison{background:rgba(111,227,165,.22);border-color:var(--green)}
+.badge.str{background:rgba(255,107,122,.22);border-color:var(--red)}
+.badge.vuln{background:rgba(195,155,255,.25);border-color:var(--purple)}
+.intent{display:inline-block;margin-bottom:8px;background:rgba(60,10,30,.85);border:1px solid var(--red);color:#ffd7dc;font-weight:900;padding:6px 16px;border-radius:999px;font-size:15px;box-shadow:0 6px 18px rgba(0,0,0,.5)}
+.intent.buff{background:rgba(20,50,30,.85);border-color:var(--green);color:#d9ffe9}
+.intent.debuff{background:rgba(50,30,80,.88);border-color:var(--purple);color:#eadfff}
+#vs{align-self:center;font-size:30px;font-weight:900;color:var(--gold);opacity:.75;letter-spacing:2px;z-index:2}
+.floatnum{position:absolute;z-index:9;font-weight:900;font-size:34px;text-shadow:0 3px 8px #000;pointer-events:none;animation:floatUp 1.05s ease-out forwards}
+@keyframes floatUp{0%{opacity:0;transform:translateY(8px) scale(.7)}18%{opacity:1;transform:translateY(-8px) scale(1.15)}100%{opacity:0;transform:translateY(-78px) scale(1)}}
+#combatbar{width:100%;background:linear-gradient(180deg,rgba(12,16,42,.35),rgba(8,10,30,.96) 30%);border-top:1px solid var(--line);padding:8px 18px 14px;position:relative;z-index:3}
+#handrow{display:flex;align-items:flex-end;gap:14px;max-width:1280px;margin:0 auto}
+.pile{text-align:center;width:78px;flex:none}
+.pile .pcard{width:62px;height:86px;margin:0 auto;border-radius:10px;border:2px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:30px;background:linear-gradient(150deg,#2b3570,#171e4a);box-shadow:0 8px 18px rgba(0,0,0,.5)}
+.pile.discard .pcard{background:linear-gradient(150deg,#4a2b55,#241233)}
+.pile label{display:block;margin-top:5px;font-size:12px;color:#aebcf0;font-weight:700}
+#energy{flex:none;text-align:center;width:86px}
+#energy .orb{width:72px;height:72px;margin:0 auto;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff3c4,#f5b84e 55%,#c96a12);display:flex;align-items:center;justify-content:center;font-size:27px;font-weight:900;color:#5a3403;box-shadow:0 0 30px rgba(245,184,78,.65),inset 0 -6px 14px rgba(120,60,0,.5)}
+#energy label{display:block;margin-top:5px;font-size:12px;color:#ffd98a;font-weight:800;letter-spacing:2px}
+#hand{flex:1;display:flex;justify-content:center;align-items:flex-end;min-height:196px;padding-top:16px}
+#endturn{flex:none}
+#endturn button{background:linear-gradient(180deg,#7ee2a8,#2fae62);color:#06351a;border:none;font-size:18px;font-weight:900;letter-spacing:3px;padding:18px 26px;border-radius:18px;cursor:pointer;box-shadow:0 10px 26px rgba(47,174,98,.45);transition:.2s}
+#endturn button:hover:not(:disabled){transform:translateY(-2px)}
+#endturn button:disabled{filter:grayscale(.8);opacity:.5;cursor:default}
+#turninfo{text-align:center;color:#93a3d9;font-size:13px;letter-spacing:2px;margin-top:2px}
+/* cards */
+.card{width:150px;height:218px;border-radius:15px;padding:9px 10px;position:relative;flex:none;margin:0 -7px;cursor:pointer;transition:transform .18s,box-shadow .18s,margin .18s;box-shadow:0 12px 26px rgba(0,0,0,.6);border:2px solid rgba(255,255,255,.28);display:flex;flex-direction:column;overflow:hidden}
+.card::before{content:"";position:absolute;inset:0;background:linear-gradient(160deg,rgba(255,255,255,.22),transparent 45%)}
+.card.atk{background:linear-gradient(165deg,#8e2438,#571226 70%)}
+.card.skl{background:linear-gradient(165deg,#1d4e7a,#102c4d 70%)}
+.card.pow{background:linear-gradient(165deg,#5b2a86,#33134f 70%)}
+.card.rare{border-color:var(--gold);box-shadow:0 0 22px rgba(245,198,107,.55),0 12px 26px rgba(0,0,0,.6)}
+.card:hover{transform:translateY(-34px) scale(1.09) rotate(0deg)!important;z-index:8;margin:0 8px}
+.card.cant{filter:grayscale(.75) brightness(.72)}
+.card .cost{position:absolute;top:-4px;left:-4px;width:38px;height:38px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff3c4,#f5b84e 60%,#c96a12);color:#5a3403;font-weight:900;font-size:19px;display:flex;align-items:center;justify-content:center;border:2px solid #ffe3a3;z-index:2;box-shadow:0 4px 10px rgba(0,0,0,.5)}
+.card .cname{text-align:center;font-weight:900;font-size:15px;letter-spacing:.5px;margin:2px 40px 0 20px;line-height:1.15;text-shadow:0 2px 6px #000;position:relative}
+.card .ctype{text-align:center;font-size:11px;letter-spacing:4px;color:#ffd98a;margin:3px 0 6px;position:relative}
+.card .cart{height:64px;display:flex;align-items:center;justify-content:center;position:relative;border:1px solid rgba(255,255,255,.22);border-radius:11px;background:radial-gradient(circle at 50% 38%,rgba(255,255,255,.34),rgba(255,255,255,.05) 46%,rgba(0,0,0,.38) 78%),linear-gradient(150deg,var(--art1,#7a4fd0),var(--art2,#1a2148))}
+.card .cart span{font-size:42px;line-height:1;color:#fff;text-shadow:0 0 16px rgba(255,255,255,.85),0 4px 10px rgba(0,0,0,.7)}
+.card .cname small{display:block;font-size:11px;font-weight:600;letter-spacing:2px;color:#cfd9ff;opacity:.85;margin-top:1px}
+.card .archtag{position:absolute;top:8px;right:6px;z-index:2;font-size:10px;font-weight:900;letter-spacing:1px;padding:2px 8px;border-radius:999px;background:rgba(8,10,30,.72);border:1px solid rgba(255,227,163,.65);color:#ffe3a3}
+.card .cdesc{font-size:12.8px;line-height:1.55;text-align:center;color:#f2f5ff;margin-top:8px;position:relative;flex:1}
+.card .cdesc b{color:var(--gold2)}
+.card.upgraded .cname{color:#8dffb0}
+.card.static{cursor:default;margin:0 4px}
+.card.static:hover{transform:translateY(-10px) scale(1.05)!important;margin:0 4px}
+.card.selected{outline:3px solid var(--gold);transform:translateY(-16px) scale(1.06)!important}
+.card .price{position:absolute;bottom:7px;left:50%;transform:translateX(-50%);background:#3a2a05;border:1px solid var(--gold);color:var(--gold2);font-weight:900;font-size:13px;padding:2px 14px;border-radius:999px;z-index:2;white-space:nowrap}
+.card.soldout{filter:grayscale(1) brightness(.55);pointer-events:none}
+/* panels / shop / rest */
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:22px;padding:28px 34px;max-width:980px;width:96vw;text-align:center;box-shadow:0 26px 60px rgba(0,0,0,.55);max-height:92%;overflow-y:auto}
+.panel .bigicon{font-size:72px;line-height:1.2}
+.panel p{color:#b9c6f5;line-height:1.9;margin:10px auto 20px;max-width:620px}
+.choicebtn{display:block;width:min(520px,90%);margin:12px auto;background:linear-gradient(180deg,rgba(255,255,255,.1),rgba(255,255,255,.04));border:1px solid rgba(255,255,255,.3);color:#eef1ff;font-size:17px;font-weight:800;letter-spacing:2px;padding:16px;border-radius:16px;cursor:pointer;transition:.2s}
+.choicebtn:hover:not(:disabled){border-color:var(--gold);background:rgba(245,198,107,.15);transform:translateY(-2px)}
+.choicebtn:disabled{opacity:.45;cursor:default}
+.choicebtn small{display:block;font-size:12.5px;color:#9fb0e8;font-weight:500;margin-top:4px;letter-spacing:1px}
+.relicrow{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin:14px 0}
+.relic{width:150px;background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:16px;padding:16px 10px;cursor:pointer;transition:.2s}
+.relic:hover{transform:translateY(-5px);border-color:var(--gold)}
+.relic .ric{font-size:44px}
+.relic h4{margin:6px 0 4px;color:var(--gold2);letter-spacing:2px}
+.relic p{font-size:12.5px!important;margin:0!important;line-height:1.6!important}
+#relicsbar{display:flex;gap:5px;align-items:center}
+.relicchip{font-size:19px;background:rgba(255,255,255,.08);border:1px solid var(--line);width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;cursor:help}
+#toast{position:fixed;top:74px;left:50%;transform:translateX(-50%) translateY(-16px);background:rgba(16,20,48,.95);border:1px solid var(--gold);color:var(--gold2);font-weight:800;letter-spacing:2px;padding:12px 30px;border-radius:999px;z-index:60;opacity:0;pointer-events:none;transition:.3s;box-shadow:0 14px 34px rgba(0,0,0,.55)}
+#toast.show{opacity:1;transform:translateX(-50%)}
+#modal{position:fixed;inset:0;background:rgba(4,6,20,.82);z-index:50;display:none;align-items:center;justify-content:center;padding:20px}
+#modal.on{display:flex}
+#modalbox{background:var(--panel);border:1px solid var(--line);border-radius:22px;padding:26px;max-width:1060px;width:97vw;max-height:90vh;overflow-y:auto;text-align:center}
+#modalbox h3{letter-spacing:4px;color:var(--gold2);font-size:22px;margin-bottom:16px}
+.deckgrid{display:flex;flex-wrap:wrap;gap:14px;justify-content:center}
+.deckgrid .card{margin:0}
+.deckgrid .card:hover{margin:0;transform:translateY(-8px) scale(1.05)!important}
+.endstats{display:flex;gap:16px;justify-content:center;margin:20px 0;flex-wrap:wrap}
+.endstats div{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.15);border-radius:16px;padding:14px 26px}
+.endstats b{display:block;font-size:30px;color:var(--gold2)}
+.endstats span{font-size:12px;color:#9fb0e8;letter-spacing:2px}
+@media(max-width:900px){h1.title{font-size:42px}.fighter{width:200px}.fighter .body{font-size:82px}.card{width:122px;height:178px}.pile{display:none}#arena{padding:16px 3vw 4px}}
+
+/* Foil sheen, fighter auras, resonance meter */
+.card::after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,.28) 48%,transparent 62%);transform:translateX(-120%);transition:transform .6s;pointer-events:none}
+.card:hover::after{transform:translateX(120%)}
+.card.rare{border-color:#ffd76b;box-shadow:0 0 22px rgba(255,200,80,.55),0 12px 26px rgba(0,0,0,.6)}
+.card.uncommon{border-color:#7fd0ff;box-shadow:0 0 14px rgba(110,190,255,.4),0 12px 26px rgba(0,0,0,.6)}
+.fighter .body{position:relative}
+.fighter .body::before{content:"";position:absolute;left:50%;top:52%;width:190px;height:190px;transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(circle,rgba(245,198,107,.28),transparent 65%);z-index:-1;animation:pulse 2.8s ease-in-out infinite}
+#enemy-fig .body::before{background:radial-gradient(circle,rgba(255,90,120,.30),transparent 65%)}
+.fighter .body::after{content:"";position:absolute;left:50%;bottom:-14px;width:170px;height:26px;transform:translateX(-50%);border-radius:50%;background:radial-gradient(ellipse,rgba(0,0,0,.65),transparent 70%);z-index:-1}
+@keyframes pulse{0%,100%{opacity:.55;transform:translate(-50%,-50%) scale(1)}50%{opacity:1;transform:translate(-50%,-50%) scale(1.12)}}
+#enemy-fig.bossfig .body{font-size:150px}
+#enemy-fig.bossfig .body::before{width:260px;height:260px;background:radial-gradient(circle,rgba(255,60,90,.45),transparent 65%)}
+.floatcards{display:flex;gap:14px;justify-content:center;margin:6px 0 2px}
+.floatcards span{width:64px;height:90px;border-radius:12px;border:2px solid rgba(255,227,163,.6);background:linear-gradient(160deg,#5b2a86,#171e4a);display:flex!important;align-items:center;justify-content:center;font-size:36px;color:#ffe3a3;display:inline-block;filter:drop-shadow(0 10px 16px rgba(0,0,0,.6));animation:floaty 3.4s ease-in-out infinite}
+.floatcards span:nth-child(2){animation-delay:.5s;width:76px;height:106px;font-size:46px;background:linear-gradient(160deg,#8e2438,#33134f)}
+.floatcards span:nth-child(3){animation-delay:1s}
+.floatcards span:nth-child(4){animation-delay:1.5s}
+@keyframes floaty{0%,100%{transform:translateY(0) rotate(-4deg)}50%{transform:translateY(-14px) rotate(4deg)}}
+#resonance{display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 14px;margin-bottom:44px;background:radial-gradient(120px 80px at 50% 30%,rgba(150,90,255,.35),rgba(30,18,70,.55));border:1px solid rgba(195,155,255,.65);border-radius:18px;box-shadow:0 0 26px rgba(150,90,255,.45),inset 0 0 18px rgba(150,90,255,.25)}
+#resonance .pips{display:flex;gap:7px}
+#resonance .pip{width:22px;height:22px;border-radius:50%;border:2px solid rgba(195,155,255,.7);background:transparent;transition:all .25s}
+#resonance .pip.on{background:radial-gradient(circle at 35% 35%,#fff,#c39bff 60%,#7a4fd0);box-shadow:0 0 10px rgba(195,155,255,.9)}
+#resonance label{font-size:13px;font-weight:900;color:#e6d9ff;letter-spacing:2px;text-shadow:0 0 12px rgba(195,155,255,.9)}
+
+/* Resonance eruption: full-screen flash + banner, the signature moment of a fight */
+#burst{position:fixed;inset:0;z-index:70;pointer-events:none;display:flex;align-items:center;justify-content:center;opacity:0}
+#burst .flash{position:absolute;inset:0;background:radial-gradient(circle at 50% 55%,rgba(255,255,255,.95),rgba(195,155,255,.55) 34%,transparent 68%)}
+#burst .banner{position:relative;font-size:54px;font-weight:900;letter-spacing:6px;color:#fff;text-shadow:0 0 34px rgba(170,110,255,1),0 6px 22px rgba(0,0,0,.7);transform:scale(.6)}
+#burst.on{animation:burstFade 1.15s ease-out forwards}
+#burst.on .banner{animation:burstZoom 1.15s cubic-bezier(.2,1.6,.4,1) forwards}
+@keyframes burstFade{0%{opacity:0}12%{opacity:1}70%{opacity:1}100%{opacity:0}}
+@keyframes burstZoom{0%{transform:scale(.55);letter-spacing:2px}35%{transform:scale(1.08)}100%{transform:scale(1.02);letter-spacing:8px}}
+#arena.shake{animation:arenaShake .5s}
+@keyframes arenaShake{0%,100%{transform:none}20%{transform:translate(-7px,3px)}45%{transform:translate(6px,-4px)}70%{transform:translate(-4px,-2px)}}
+.figsvg{filter:drop-shadow(0 16px 20px rgba(0,0,0,.65))}
+.bigbadge{width:104px;height:104px;margin:0 auto;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:52px;color:#ffe3a3;background:radial-gradient(circle at 38% 30%,rgba(255,255,255,.35),rgba(91,42,134,.55) 55%,rgba(10,14,38,.9));border:2px solid rgba(255,227,163,.55);box-shadow:0 0 34px rgba(150,90,255,.45)}
+.shopitem{position:relative}
+</style>
+</head>
+<body>
+<div id="bg"></div><div id="stars"></div>
+<div id="app">
+<header>
+  <div class="logo" id="logo">✦ STARDUST DECK VOYAGE<small>星尘牌旅</small></div>
+  <div class="stat" id="hud-hp" style="display:none">♥ <div class="hpbar"><i id="hud-hpfill"></i></div><span id="hud-hptext"></span></div>
+  <div class="stat" id="hud-gold" style="display:none">◉ <span id="hud-goldtext"></span></div>
+  <div class="stat" id="hud-floor" style="display:none">✧ <span id="hud-floortext"></span></div>
+  <div id="relicsbar"></div>
+  <div class="spacer"></div>
+  <button class="hbtn" id="btn-deck" style="display:none">Deck</button>
+  <button class="hbtn" id="btn-lang">中文</button>
+  <button class="hbtn" id="btn-sound">♪ Sound</button>
+  <button class="hbtn" id="btn-help">? How to play</button>
+</header>
+<main id="main"></main>
+</div>
+<div id="toast"></div>
+<div id="burst"><div class="flash"></div><div class="banner" id="burst-text">STARDUST RESONANCE!</div></div>
+<div id="modal"><div id="modalbox"></div></div>
+<script>
+"use strict";
+/* ================= Utilities ================= */
+const $=s=>document.querySelector(s);
+const rand=(a,b)=>Math.floor(Math.random()*(b-a+1))+a;
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;};
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+let toastTimer=null;
+function toast(msg){const el=$("#toast");el.textContent=msg;el.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove("show"),2200);}
+
+/* ================= Localization =================
+   English is the default UI language; the header button toggles Chinese.
+   Every visible string goes through t() or a *_META lookup — no hard-coded UI text. */
+let LANG="en";
+let RERENDER=null; /* replays the current screen after a language switch */
+const STR={
+en:{deck:"Deck",soundOn:"♪ Sound",soundOff:"♪ Muted",help:"? How to play",langBtn:"中文",
+ logo:'✦ STARDUST DECK VOYAGE<small>星尘牌旅</small>',hudFloor:"Act {0} · Step {1}",
+ helpTitle:"How to play",gotIt:"Got it",close:"Close",cancel:"Cancel",
+ helpBody:`<p>✦ <b>Goal</b>: cross three acts of the shattered star map, defeat each act's Warden, and reach the Heart of Stardust.</p>
+<p>✧ <b>Map</b>: click a glowing node to advance — battle, elite (drops a relic), shop, rest site, Warden, or a mystery event.</p>
+<p>♠ <b>Combat</b>: draw 5 cards and gain 3 energy each turn. Click a card to play it; the enemy's next move is telegraphed above its head. Hand and Block clear at end of turn.</p>
+<p>✦ <b>Stardust Resonance</b>: every card you play charges the violet meter. At 5 charges it erupts — bonus damage and a draw. Chain cheap cards to detonate it often!</p>
+<p>☠ <b>Status</b>: Poison ticks down each turn; Strength boosts attacks; Vulnerable takes +50% damage; Weak deals -25%.</p>
+<p>♛ <b>Growth</b>: draft 1 of 3 cards after victories, buy cards/relics or remove cards at shops, heal or upgrade at rest sites. Build your deck!</p>`,
+ deckTitle:"Current deck ({0} cards)",
+ title:"STARDUST<br>DECK VOYAGE",subtitle:"星 尘 牌 旅 · A ROGUELIKE DECKBUILDER",
+ lore:"The Heart of Stardust shattered into three drifting acts. Choose a traveler and draft your fate card by card — slay the horrors and Wardens along the way, gather relics and mighty cards, and reach the end of the star map.",
+ start:"✦ Begin the Voyage",howto:"How to play",
+ foot:"An original roguelike deckbuilder · one offline file · best on desktop",
+ chooseHero:"Choose Your Traveler",chooseSub:"Each traveler starts with a different deck and fighting style",
+ hp:"HP",gold:"Gold",starterDeck:"Starter deck: {0} cards",
+ journeyBegins:"✦ {0} sets out on the Stardust Voyage",
+ mapHint:"Click a glowing node · HP {0}/{1} · Gold {2}",
+ legendBattle:"Battle",legendElite:"Elite (relic)",legendShop:"Shop",legendRest:"Rest",legendEvent:"Event",legendBoss:"Warden",
+ enemyAppears:"✕ {0} appears!",eliteAppears:"♞ Elite {0} blocks your path!",bossAppears:"♛ Warden {0} has come!",
+ block:"Block",strength:"Strength",poison:"Poison",vulnerable:"Vulnerable",weak:"Weak",plating:"Plating",noStatus:"No status",
+ drawPile:"Draw {0}",discardPile:"Discard {0}",energy:"ENERGY",emptyHand:"— empty hand —",
+ resonance:"STARDUST RESONANCE",endTurn:"End<br>Turn ▶",turnInfo:"Turn {0} · click a card to play it · enemy intent floats overhead",
+ blocked:"Blocked!",enraged:"⚠ {0} ENRAGES! Strength +3",reshuffle:"♻ Discard shuffled into draw pile",
+ burst:"STARDUST RESONANCE!",noEnergy:"⚡ Not enough energy!",
+ poisonPlus:"☠ Poison +{0}",weakPlus:"◎ Weak +{0}",vulnPlus:"♥ Vulnerable +{0}",
+ phoenix:"✦ The Phoenix Feather brings you back!",
+ victory:"♛ Victory!",victorySub:"Defeated {0} · +◉ {1} gold · HP {2}/{3}",
+ gotRelic:"✦ Relic acquired ✦",chooseCard:"Choose a card to add to your deck",
+ skipCard:"Skip — take no card",enterAct:"✦ Entering {0}",cardAdded:"♠ {0} added to your deck",
+ shopTitle:"Stardust Bazaar",shopQuote:"“Traveler, take a look at these treasures.” · You have ◉ <b style=\"color:var(--gold2)\">{0}</b> gold",
+ shopRemove:"✕ Remove a card",shopRemoveSub:"Costs ◉ {0} (rises each use) · a lean deck is a strong deck",
+ shopHeal:"✚ Healing potion",shopHealSub:"Restore 25% HP · ◉ {0}",shopLeave:"Leave the bazaar ▶",
+ noGold:"◉ Not enough gold!",bought:"♠ Bought {0}",relicGot:"✦ Relic acquired: {0}",
+ pickRemove:"Choose a card to remove",removed:"✕ Removed {0}",healed:"✚ HP restored",
+ noPickable:"No cards to choose from",
+ restTitle:"Starfire Camp",restText:"A campfire crackles quietly among the stardust. HP <b style=\"color:var(--gold2)\">{0}/{1}</b> — rest before moving on.",
+ restHeal:"☾ Rest",restHealSub:"Restore {0} HP (30%)",restForge:"⚒ Forge",restForgeSub:"Upgrade a card, strengthening its effect",
+ restLeave:"➤ Move on",restLeaveSub:"Do nothing and keep going",
+ healedAmt:"✚ Restored {0} HP",pickUpgrade:"Choose a card to upgrade",upgraded:"⚒ {0} upgraded!",
+ eventGo:"Press on ▶",pickSacrifice:"Choose a card to sacrifice",sacrificed:"♞ Sacrificed {0}, gained 50 gold",
+ endWin:"The Heart of Stardust Relit",endLose:"The Voyage Ends Here",
+ endWinText:"{0} has defeated the Final Incarnation, and the shattered star map knits itself whole. The Heart of Stardust beats softly in your palm — a new legend begins.",
+ endLoseText:"{0} fell in {1}. But the stardust remembers every traveler — rebuild your deck and set out again.",
+ statSteps:"Steps taken",statKills:"Enemies slain",statDeck:"Final deck",statRelics:"Relics gathered",statScore:"Voyage score",
+ again:"↻ New Run",home:"Back to title",
+ typeAtk:"ATTACK",typeSkl:"SKILL",typePow:"POWER",rare:"RARE",uncommon:"UNCOMMON"},
+zh:{deck:"牌组",soundOn:"♪ 音效",soundOff:"♪ 静音",help:"? 玩法",langBtn:"EN",
+ logo:'✦ 星尘牌旅<small>STARDUST DECK VOYAGE</small>',hudFloor:"第{0}层 · 步数{1}",
+ helpTitle:"玩法说明",gotIt:"知道了",close:"关闭",cancel:"取消",
+ helpBody:`<p>✦ <b>目标</b>：带领旅人穿过三层星图，击败每层的守关者，抵达星尘之心。</p>
+<p>✧ <b>地图</b>：点击发光的节点前进——普通战、精英战（掉遗物）、商店、休息点、守关者、未知事件。</p>
+<p>♠ <b>战斗</b>：每回合抽 5 张牌、获得 3 点能量。点击手牌打出，敌人头顶会显示下回合意图。回合结束手牌弃掉，格挡清零。</p>
+<p>✦ <b>星尘共鸣</b>：每打出一张牌，紫色计量器就充能一格；集满 5 格爆发，造成额外伤害并抽牌。多打低费牌连携引爆！</p>
+<p>☠ <b>状态</b>：中毒每回合掉血并递减；力量提高攻击；易伤使受到伤害 +50%；虚弱使攻击 -25%。</p>
+<p>♛ <b>成长</b>：胜利后三选一加牌，商店买牌/遗物/删牌，休息点回血或升级卡牌。构筑你的专属牌组！</p>`,
+ deckTitle:"当前牌组（{0} 张）",
+ title:"星尘牌旅",subtitle:"S T A R D U S T &nbsp; D E C K &nbsp; V O Y A G E",
+ lore:"星尘之心碎裂成三层漂浮的星图。选择一位旅人，用卡牌构筑你的命运之路——击败沿途的魔物与守关者，收集遗物与强力卡牌，抵达星图的尽头。",
+ start:"✦ 开始旅程",howto:"玩法说明",
+ foot:"原创肉鸽卡牌游戏 · 单文件离线运行 · 建议桌面浏览器游玩",
+ chooseHero:"选择你的旅人",chooseSub:"每位旅人拥有不同的初始牌组与战斗风格",
+ hp:"生命",gold:"金币",starterDeck:"初始牌组 {0} 张",
+ journeyBegins:"✦ {0} 踏上了星尘之旅",
+ mapHint:"点击发光的节点前进 · 当前生命 {0}/{1} · 金币 {2}",
+ legendBattle:"普通战",legendElite:"精英（掉遗物）",legendShop:"商店",legendRest:"休息",legendEvent:"事件",legendBoss:"守关者",
+ enemyAppears:"✕ {0} 出现了！",eliteAppears:"♞ 精英 {0} 拦住了去路！",bossAppears:"♛ 守关者 {0} 出现了！",
+ block:"格挡",strength:"力量",poison:"中毒",vulnerable:"易伤",weak:"虚弱",plating:"镀层",noStatus:"无状态",
+ drawPile:"抽牌堆 {0}",discardPile:"弃牌堆 {0}",energy:"能量",emptyHand:"— 手牌为空 —",
+ resonance:"星尘共鸣",endTurn:"结束<br>回合 ▶",turnInfo:"第 {0} 回合 · 点击手牌打出 · 敌人意图显示在头顶",
+ blocked:"格挡！",enraged:"⚠ {0} 进入狂怒阶段！力量+3",reshuffle:"♻ 弃牌堆洗回抽牌堆",
+ burst:"星尘共鸣爆发！",noEnergy:"⚡ 能量不足！",
+ poisonPlus:"☠ 中毒+{0}",weakPlus:"◎ 虚弱+{0}",vulnPlus:"♥ 易伤+{0}",
+ phoenix:"✦ 凤凰羽毛让你浴火重生！",
+ victory:"♛ 胜利！",victorySub:"击败了 {0} · 获得 ◉ {1} 金币 · 当前生命 {2}/{3}",
+ gotRelic:"✦ 获得遗物 ✦",chooseCard:"选择一张卡牌加入牌组",
+ skipCard:"跳过，不拿牌",enterAct:"✦ 进入{0}",cardAdded:"♠ {0} 加入牌组",
+ shopTitle:"星尘集市",shopQuote:"“旅人，看看这些宝贝吧。” · 你有 ◉ <b style=\"color:var(--gold2)\">{0}</b> 金币",
+ shopRemove:"✕ 移除一张牌",shopRemoveSub:"费用 ◉ {0}（每次使用后涨价）· 精简牌组更强",
+ shopHeal:"✚ 治疗药剂",shopHealSub:"恢复 25% 生命 · ◉ {0}",shopLeave:"离开集市 ▶",
+ noGold:"◉ 金币不足！",bought:"♠ 购入 {0}",relicGot:"✦ 获得遗物 {0}",
+ pickRemove:"选择要移除的卡牌",removed:"✕ 已移除 {0}",healed:"✚ 恢复了生命",
+ noPickable:"没有可选择的卡牌",
+ restTitle:"星火营地",restText:"篝火在星尘中静静燃烧。当前生命 <b style=\"color:var(--gold2)\">{0}/{1}</b>，休息一下再出发吧。",
+ restHeal:"☾ 休息",restHealSub:"恢复 {0} 点生命（30%）",restForge:"⚒ 锻造",restForgeSub:"升级一张卡牌，强化其效果",
+ restLeave:"➤ 直接离开",restLeaveSub:"什么都不做，继续前进",
+ healedAmt:"✚ 恢复 {0} 点生命",pickUpgrade:"选择要升级的卡牌",upgraded:"⚒ {0} 已升级！",
+ eventGo:"继续前进 ▶",pickSacrifice:"选择要献祭的卡牌",sacrificed:"♞ 献祭了 {0}，获得 50 金币",
+ endWin:"星尘之心已点亮",endLose:"旅程在此终结",
+ endWinText:"{0} 击败了终焉化身，碎裂的星图重新拼合。星尘之心在你掌心缓缓跳动——新的传说，就此开始。",
+ endLoseText:"{0} 倒在了{1}。但星尘不会忘记每一位旅人，重整牌组，再出发吧。",
+ statSteps:"前进的步数",statKills:"击败的敌人",statDeck:"最终牌组",statRelics:"收集的遗物",statScore:"旅程评分",
+ again:"↻ 再来一局",home:"回到标题",
+ typeAtk:"攻击",typeSkl:"技能",typePow:"能力",rare:"稀有",uncommon:"罕见"}
+};
+/* t(key, ...args): dictionary lookup with {0} {1} placeholders */
+function t(key,...args){
+  let str=(STR[LANG]&&STR[LANG][key])||STR.en[key]||key;
+  args.forEach((v,i)=>{str=str.split("{"+i+"}").join(v);});
+  return str;
+}
+/* Refresh the persistent chrome (logo, header buttons, HUD) for the current language */
+function applyStatic(){
+  document.documentElement.lang=LANG==="en"?"en":"zh-CN";
+  $("#logo").innerHTML=t("logo");
+  $("#btn-deck").textContent=t("deck");
+  $("#btn-lang").textContent=t("langBtn");
+  $("#btn-sound").textContent=soundOn?t("soundOn"):t("soundOff");
+  $("#btn-help").textContent=t("help");
+  $("#burst-text").textContent=t("burst");
+  if(G)updateHUD();
+}
+/* Switch UI language and replay the current screen in place */
+function setLang(next){
+  LANG=next;closeModalSilent();applyStatic();
+  if(RERENDER)RERENDER();
+}
+function closeModalSilent(){$("#modal").classList.remove("on");}
+
+/* Twinkling starfield backdrop */
+(()=>{const box=$("#stars");for(let i=0;i<150;i++){const s=document.createElement("div");s.className="star";const z=Math.random()*2.4+0.6;s.style.cssText=`left:${Math.random()*100}%;top:${Math.random()*100}%;width:${z}px;height:${z}px;animation-delay:${Math.random()*2.6}s`;box.appendChild(s);}})();
+/* ================= Audio: WebAudio-synthesized SFX, zero assets ================= */
+let AC=null,soundOn=true;
+function audio(){if(!AC){try{AC=new (window.AudioContext||window.webkitAudioContext)();}catch(e){}}if(AC&&AC.state==="suspended")AC.resume();return AC;}
+function tone(freq,dur,type,vol,slideTo,delay){
+  if(!soundOn)return;const ac=audio();if(!ac)return;
+  const t0=ac.currentTime+(delay||0),o=ac.createOscillator(),g=ac.createGain();
+  o.type=type||"sine";o.frequency.setValueAtTime(freq,t0);
+  if(slideTo)o.frequency.exponentialRampToValueAtTime(Math.max(30,slideTo),t0+dur);
+  g.gain.setValueAtTime(vol||0.16,t0);g.gain.exponentialRampToValueAtTime(0.0001,t0+dur);
+  o.connect(g).connect(ac.destination);o.start(t0);o.stop(t0+dur+0.02);
+}
+function noise(dur,vol,freq,delay){
+  if(!soundOn)return;const ac=audio();if(!ac)return;
+  const t0=ac.currentTime+(delay||0),len=Math.floor(ac.sampleRate*dur),buf=ac.createBuffer(1,len,ac.sampleRate),d=buf.getChannelData(0);
+  for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*(1-i/len);
+  const src=ac.createBufferSource();src.buffer=buf;
+  const f=ac.createBiquadFilter();f.type="lowpass";f.frequency.value=freq||1200;
+  const g=ac.createGain();g.gain.setValueAtTime(vol||0.2,t0);g.gain.exponentialRampToValueAtTime(0.0001,t0+dur);
+  src.connect(f).connect(g).connect(ac.destination);src.start(t0);
+}
+const SFX={
+  click:()=>tone(660,.07,"triangle",.1),
+  card:()=>{noise(.12,.12,2600);tone(880,.08,"triangle",.07,1320);},
+  atk:()=>{noise(.16,.24,900);tone(220,.18,"sawtooth",.1,70);},
+  heavy:()=>{noise(.3,.32,600);tone(140,.34,"sawtooth",.16,45);},
+  block:()=>{tone(420,.16,"square",.07,300);noise(.1,.08,1800);},
+  poison:()=>tone(520,.3,"sine",.12,180),
+  buff:()=>{[523,659,784].forEach((f,i)=>tone(f,.16,"triangle",.12,null,i*.07));},
+  hurt:()=>tone(180,.22,"sawtooth",.14,80),
+  coin:()=>{tone(1320,.09,"square",.07);tone(1760,.16,"square",.07,null,.07);},
+  heal:()=>{[392,523,659].forEach((f,i)=>tone(f,.24,"sine",.11,null,i*.09));},
+  win:()=>{[523,659,784,1047].forEach((f,i)=>tone(f,.3,"triangle",.14,null,i*.12));},
+  lose:()=>{[392,330,262,196].forEach((f,i)=>tone(f,.36,"triangle",.13,null,i*.16));},
+  draw:()=>noise(.08,.07,3200),
+};
+$("#btn-sound").onclick=()=>{soundOn=!soundOn;applyStatic();if(soundOn)SFX.click();};
+$("#btn-lang").onclick=()=>{SFX.click();setLang(LANG==="en"?"zh":"en");};
+$("#btn-help").onclick=()=>{SFX.click();showModal(`<h3>? ${t("helpTitle")}</h3>
+<div style="text-align:left;line-height:2;color:#cdd9ff;max-width:640px;margin:0 auto">${t("helpBody")}</div>
+<br><button class="bigbtn" onclick="closeModal()">${t("gotIt")}</button>`);};
+function showModal(html){$("#modalbox").innerHTML=html;$("#modal").classList.add("on");}
+function closeModal(){$("#modal").classList.remove("on");SFX.click();}
+$("#modal").addEventListener("click",e=>{if(e.target.id==="modal")closeModal();});
+/* ================= Data: cards ================= */
+/* type: atk / skl / pow;  rarity: basic / common / uncommon / rare.
+   fx(g, card) runs the effect inside combat; card.up selects upgraded numbers.
+   English names, archetype and character pool live in CARD_META below. */
+const CARDS={
+ strike:{name:"星辉斩",type:"atk",rarity:"basic",cost:1,desc:"造成 <b>6</b> 点伤害。",upDesc:"造成 <b>9</b> 点伤害。",fx:(g,c)=>dealDamage(g,6+(c.up?3:0))},
+ defend:{name:"星尘盾",type:"skl",rarity:"basic",cost:1,desc:"获得 <b>5</b> 点格挡。",upDesc:"获得 <b>8</b> 点格挡。",fx:(g,c)=>gainBlock(g,5+(c.up?3:0))},
+ bash:{name:"陨星重击",type:"atk",rarity:"basic",cost:2,desc:"造成 <b>8</b> 点伤害，施加 <b>2</b> 层易伤。",upDesc:"造成 <b>11</b> 点伤害，施加 <b>3</b> 层易伤。",fx:(g,c)=>{dealDamage(g,8+(c.up?3:0));addStatus(g.enemy,"vuln",2+(c.up?1:0));}},
+ venom:{name:"毒雾喷洒",type:"skl",rarity:"basic",cost:1,desc:"施加 <b>5</b> 层中毒。",upDesc:"施加 <b>7</b> 层中毒。",fx:(g,c)=>{addStatus(g.enemy,"poison",5+(c.up?2:0));SFX.poison();}},
+ shiv:{name:"飞星匕首",type:"atk",rarity:"basic",cost:0,desc:"造成 <b>4</b> 点伤害。",upDesc:"造成 <b>6</b> 点伤害。",fx:(g,c)=>dealDamage(g,4+(c.up?2:0))},
+ spark:{name:"奥术火花",type:"atk",rarity:"basic",cost:1,desc:"造成 <b>5</b> 点伤害，抽 <b>1</b> 张牌。",upDesc:"造成 <b>7</b> 点伤害，抽 <b>1</b> 张牌。",fx:(g,c)=>{dealDamage(g,5+(c.up?2:0));drawCards(g,1);}},
+ /* Common */
+ cleave:{name:"横扫星环",type:"atk",rarity:"common",cost:1,desc:"造成 <b>8</b> 点伤害。",upDesc:"造成 <b>11</b> 点伤害。",fx:(g,c)=>dealDamage(g,8+(c.up?3:0))},
+ ironwall:{name:"铁壁结界",type:"skl",rarity:"common",cost:1,desc:"获得 <b>8</b> 点格挡。",upDesc:"获得 <b>11</b> 点格挡。",fx:(g,c)=>gainBlock(g,8+(c.up?3:0))},
+ twin:{name:"双子星刃",type:"atk",rarity:"common",cost:1,desc:"造成 <b>4</b> 点伤害 <b>2</b> 次。",upDesc:"造成 <b>5</b> 点伤害 <b>2</b> 次。",fx:(g,c)=>{dealDamage(g,4+(c.up?1:0));setTimeout(()=>dealDamage(g,4+(c.up?1:0)),180);}},
+ poisonblade:{name:"淬毒短刃",type:"atk",rarity:"common",cost:1,desc:"造成 <b>4</b> 点伤害，施加 <b>3</b> 层中毒。",upDesc:"造成 <b>6</b> 点伤害，施加 <b>4</b> 层中毒。",fx:(g,c)=>{dealDamage(g,4+(c.up?2:0));addStatus(g.enemy,"poison",3+(c.up?1:0));}},
+ insight:{name:"星图洞察",type:"skl",rarity:"common",cost:1,desc:"抽 <b>2</b> 张牌。",upDesc:"抽 <b>3</b> 张牌。",fx:(g,c)=>drawCards(g,2+(c.up?1:0))},
+ weakhex:{name:"虚弱诅咒",type:"skl",rarity:"common",cost:1,desc:"施加 <b>2</b> 层虚弱与 <b>2</b> 层易伤。",upDesc:"施加 <b>3</b> 层虚弱与 <b>3</b> 层易伤。",fx:(g,c)=>{addStatus(g.enemy,"weak",2+(c.up?1:0));addStatus(g.enemy,"vuln",2+(c.up?1:0));SFX.buff();}},
+ surge:{name:"星能涌动",type:"skl",rarity:"common",cost:0,desc:"获得 <b>1</b> 点能量。",upDesc:"获得 <b>2</b> 点能量。",fx:(g,c)=>{g.energy+=1+(c.up?1:0);SFX.buff();}},
+ mend:{name:"微光治愈",type:"skl",rarity:"common",cost:1,desc:"恢复 <b>5</b> 点生命。消耗。",upDesc:"恢复 <b>8</b> 点生命。消耗。",exhaust:true,fx:(g,c)=>healHero(g,5+(c.up?3:0))},
+ /* Uncommon */
+ heavy:{name:"彗星坠落",type:"atk",rarity:"uncommon",cost:2,desc:"造成 <b>16</b> 点伤害。",upDesc:"造成 <b>22</b> 点伤害。",fx:(g,c)=>{dealDamage(g,16+(c.up?6:0));SFX.heavy();}},
+ flurry:{name:"流星连打",type:"atk",rarity:"uncommon",cost:2,desc:"造成 <b>3</b> 点伤害 <b>4</b> 次。",upDesc:"造成 <b>4</b> 点伤害 <b>4</b> 次。",fx:(g,c)=>{for(let i=0;i<4;i++)setTimeout(()=>dealDamage(g,3+(c.up?1:0)),i*160);}},
+ aegis:{name:"苍穹庇护",type:"skl",rarity:"uncommon",cost:2,desc:"获得 <b>14</b> 点格挡，抽 <b>1</b> 张牌。",upDesc:"获得 <b>18</b> 点格挡，抽 <b>1</b> 张牌。",fx:(g,c)=>{gainBlock(g,14+(c.up?4:0));drawCards(g,1);}},
+ toxinstorm:{name:"剧毒星云",type:"skl",rarity:"uncommon",cost:2,desc:"施加 <b>9</b> 层中毒。",upDesc:"施加 <b>12</b> 层中毒。",fx:(g,c)=>{addStatus(g.enemy,"poison",9+(c.up?3:0));SFX.poison();}},
+ warcry:{name:"战意昂扬",type:"pow",rarity:"uncommon",cost:1,desc:"获得 <b>2</b> 点力量。",upDesc:"获得 <b>3</b> 点力量。",fx:(g,c)=>{addStatus(g.hero,"str",2+(c.up?1:0));SFX.buff();}},
+ plating:{name:"星尘镀层",type:"pow",rarity:"uncommon",cost:1,desc:"每回合开始获得 <b>3</b> 点格挡。",upDesc:"每回合开始获得 <b>5</b> 点格挡。",fx:(g,c)=>{g.hero.plating+=3+(c.up?2:0);SFX.buff();}},
+ vamp:{name:"噬星之牙",type:"atk",rarity:"uncommon",cost:1,desc:"造成 <b>7</b> 点伤害，恢复等同于伤害一半的生命。",upDesc:"造成 <b>10</b> 点伤害，恢复等同于伤害一半的生命。",fx:(g,c)=>{const d=dealDamage(g,7+(c.up?3:0));healHero(g,Math.floor(d/2));}},
+ /* Rare */
+ supernova:{name:"超新星爆发",type:"atk",rarity:"rare",cost:3,desc:"造成 <b>30</b> 点伤害。",upDesc:"造成 <b>40</b> 点伤害。",fx:(g,c)=>{dealDamage(g,30+(c.up?10:0));SFX.heavy();}},
+ catalyst:{name:"毒性催化",type:"skl",rarity:"rare",cost:1,desc:"使敌人的中毒层数<b>翻倍</b>。消耗。",upDesc:"使敌人的中毒层数<b>变为三倍</b>。消耗。",exhaust:true,fx:(g,c)=>{const p=g.enemy.status.poison||0;if(p>0)addStatus(g.enemy,"poison",p*(c.up?2:1));SFX.poison();}},
+ timestop:{name:"时空凝滞",type:"skl",rarity:"rare",cost:2,desc:"获得 <b>2</b> 点能量，抽 <b>3</b> 张牌。消耗。",upDesc:"获得 <b>3</b> 点能量，抽 <b>3</b> 张牌。消耗。",exhaust:true,fx:(g,c)=>{g.energy+=2+(c.up?1:0);drawCards(g,3);SFX.buff();}},
+ /* Archetype payoff cards: poison burst, block-slam, discard engine, resonance */
+ venomburst:{name:"毒爆星核",type:"atk",rarity:"uncommon",cost:1,desc:"造成等同于敌人中毒层数 <b>2</b> 倍的伤害（不清除中毒）。",upDesc:"造成等同于敌人中毒层数 <b>3</b> 倍的伤害。",fx:(g,c)=>{const p=g.enemy.status.poison||0;dealDamage(g,Math.max(3,p*(c.up?3:2)));SFX.poison();}},
+ shieldbash:{name:"星盾猛击",type:"atk",rarity:"uncommon",cost:1,desc:"造成等同于你当前格挡值的伤害。",upDesc:"造成等同于你当前格挡值 <b>+6</b> 的伤害。",fx:(g,c)=>dealDamage(g,Math.max(4,g.hero.block+(c.up?6:0)))},
+ bulwark:{name:"不动星垒",type:"pow",rarity:"rare",cost:2,desc:"你的格挡不再在回合开始时消失；每回合开始获得 <b>4</b> 点格挡。",upDesc:"格挡保留；每回合开始获得 <b>6</b> 点格挡。",fx:(g,c)=>{g.hero.keepBlock=true;g.hero.plating+=4+(c.up?2:0);SFX.buff();}},
+ recycle:{name:"星屑回收",type:"skl",rarity:"common",cost:0,desc:"弃掉 <b>1</b> 张随机手牌，抽 <b>2</b> 张牌，获得 <b>1</b> 点能量。",upDesc:"弃掉 <b>1</b> 张随机手牌，抽 <b>3</b> 张牌，获得 <b>1</b> 点能量。",fx:(g,c)=>{if(g.hand.length){const i=Math.floor(Math.random()*g.hand.length);g.discard.push(g.hand.splice(i,1)[0]);}g.energy+=1;drawCards(g,c.up?3:2);SFX.card();}},
+ echo:{name:"共鸣回响",type:"skl",rarity:"uncommon",cost:1,desc:"星尘共鸣 <b>+2</b>，抽 <b>1</b> 张牌。",upDesc:"星尘共鸣 <b>+3</b>，抽 <b>1</b> 张牌。",fx:(g,c)=>{gainResonance(g,c.up?3:2);drawCards(g,1);}},
+ novaheart:{name:"新星之心",type:"pow",rarity:"rare",cost:2,desc:"每当星尘共鸣爆发，额外造成 <b>10</b> 点伤害并恢复 <b>3</b> 点生命。",upDesc:"共鸣爆发额外造成 <b>16</b> 点伤害并恢复 <b>5</b> 点生命。",fx:(g,c)=>{g.hero.novaheart=(g.hero.novaheart||0)+(c.up?2:1);SFX.buff();}},
+ aegisheart:{name:"星核守护",type:"pow",rarity:"rare",cost:2,desc:"获得 <b>3</b> 点力量，每回合开始获得 <b>4</b> 点格挡。",upDesc:"获得 <b>4</b> 点力量，每回合开始获得 <b>6</b> 点格挡。",fx:(g,c)=>{addStatus(g.hero,"str",3+(c.up?1:0));g.hero.plating+=4+(c.up?2:0);SFX.buff();}},
+};
+let uidSeq=1;
+function makeCard(id,up){return{id,up:!!up,uid:uidSeq++};}
+/* Render one card. `price` (shop only) renders the price badge inside the card. */
+function cardHTML(card,extraCls,price){
+  const d=CARDS[card.id],m=CARD_META[card.id];
+  const typeName=t(d.type==="atk"?"typeAtk":d.type==="skl"?"typeSkl":"typePow");
+  const rarity=d.rarity==="rare"?" · "+t("rare"):d.rarity==="uncommon"?" · "+t("uncommon"):"";
+  return `<div class="card ${d.type} ${d.rarity==="rare"?"rare":d.rarity==="uncommon"?"uncommon":""} ${card.up?"upgraded":""} ${extraCls||""}" data-uid="${card.uid}">
+    <div class="cost">${d.cost}</div>
+    <div class="archtag">${ARCH_NAME[m.arch][LANG]}</div>
+    <div class="cname">${cardName(card.id)}${card.up?"＋":""}<small>${cardSubName(card.id)}</small></div>
+    <div class="ctype">${typeName}${rarity}</div>
+    <div class="cart" style="--art1:${m.c1};--art2:${m.c2}"><span>${m.art}</span></div>
+    <div class="cdesc">${cardDesc(card)}</div>
+    ${price!=null?`<div class="price">◉ ${price}</div>`:""}
+  </div>`;
+}
+/* ================= Data: heroes ================= */
+const CHARS=[
+ {id:"knight",name:"曜",role:"星尘骑士",glow:"rgba(245,198,107,.55)",hp:78,gold:99,
+  desc:"手持陨铁重剑的流浪骑士，攻守兼备。重击让敌人破绽百出，适合稳扎稳打的新手旅人。",
+  deck:["strike","strike","strike","strike","defend","defend","defend","defend","bash","surge"]},
+ {id:"witch",name:"薇拉",role:"毒雾女巫",glow:"rgba(111,227,165,.5)",hp:66,gold:99,
+  desc:"在星云沼泽长大的女巫，擅长让敌人在剧毒中慢慢倒下。拖得越久，她越危险。",
+  deck:["strike","strike","strike","defend","defend","defend","venom","venom","poisonblade","insight"]},
+ {id:"rogue",name:"影",role:"流星游侠",glow:"rgba(111,195,255,.5)",hp:70,gold:120,
+  desc:"来去如流星的游侠，出手快如闪电。零费飞刀与连打，让敌人还没反应就已倒下。",
+  deck:["strike","strike","strike","defend","defend","defend","shiv","shiv","twin","spark"]},
+];
+/* ================= Data: relics ================= */
+const RELICS={
+ ember:{name:"余烬之心",desc:"每场战斗开始时恢复 4 点生命。"},
+ boots:{name:"流星之靴",desc:"每场战斗第一回合多抽 2 张牌。"},
+ coinpurse:{name:"丰饶钱袋",desc:"战斗胜利额外获得 12 金币。"},
+ whetstone:{name:"星辉磨刀石",desc:"每场战斗开始时获得 1 点力量。"},
+ shieldgem:{name:"护盾宝石",desc:"每场战斗开始时获得 8 点格挡。"},
+ vampfang:{name:"噬血獠牙",desc:"每击杀一名敌人恢复 6 点生命。"},
+ energycore:{name:"星核电池",desc:"每回合能量上限 +1。"},
+ luckyclover:{name:"幸运四叶草",desc:"商店所有价格降低 25%。"},
+ phoenix:{name:"凤凰羽毛",desc:"受到致命伤害时以 30% 生命复活一次。"},
+};
+function relicHTML(id,clickable){
+  return `<div class="relic" ${clickable?`data-relic="${id}"`:""}><div class="ric">${RELIC_META[id].icon}</div><h4>${relicName(id)}</h4><p>${relicDesc(id)}</p></div>`;
+}
+/* ================= Data: enemies ================= */
+/* moves: intent pool, one drawn per turn; kind = atk / def / buff / debuff / mixed */
+const ENEMIES={
+ slime:{name:"星尘史莱姆",hp:[28,36],moves:[{kind:"atk",dmg:7,label:"撞击"},{kind:"atk",dmg:5,hits:2,label:"连环弹跳"},{kind:"buff",str:2,label:"膨胀"}]},
+ bat:{name:"夜幕蝠",hp:[24,32],moves:[{kind:"atk",dmg:6,label:"撕咬"},{kind:"debuff",weak:1,label:"超声尖啸"},{kind:"atk",dmg:9,label:"俯冲"}]},
+ mushroom:{name:"蘑菇萨满",hp:[32,42],moves:[{kind:"debuff",poison:3,label:"孢子喷吐"},{kind:"atk",dmg:8,label:"菌杖敲打"},{kind:"buff",str:2,label:"菌丝滋养"}]},
+ golem:{name:"碎石魔像",hp:[46,58],moves:[{kind:"atk",dmg:11,label:"重拳"},{kind:"def",block:12,label:"岩石皮肤"},{kind:"atk",dmg:7,hits:2,label:"双拳连打"}]},
+ cultist:{name:"星渊信徒",hp:[36,46],moves:[{kind:"buff",str:3,label:"吟唱"},{kind:"atk",dmg:9,label:"暗影箭"},{kind:"debuff",vuln:2,label:"诅咒凝视"}]},
+ spider:{name:"织网蛛后",hp:[40,52],moves:[{kind:"debuff",weak:2,label:"蛛网束缚"},{kind:"atk",dmg:6,hits:3,label:"毒牙连噬"},{kind:"atk",dmg:13,label:"致命扑击"}]},
+ knight2:{name:"堕落星骑士",hp:[58,72],moves:[{kind:"atk",dmg:12,label:"暗星斩"},{kind:"mixed",dmg:7,block:9,label:"攻守兼备"},{kind:"buff",str:2,label:"黑暗加持"}]},
+ dragon:{name:"幼年星龙",hp:[62,78],moves:[{kind:"atk",dmg:9,hits:2,label:"龙爪连抓"},{kind:"atk",dmg:16,label:"星焰吐息"},{kind:"def",block:14,label:"龙鳞硬化"}]},
+ /* Elites */
+ ogre:{name:"独眼巨魔",hp:[92,108],elite:true,moves:[{kind:"atk",dmg:16,label:"巨棒横扫"},{kind:"buff",str:3,label:"狂怒"},{kind:"atk",dmg:9,hits:2,label:"疯狂乱打"}]},
+ lich:{name:"星骸巫妖",hp:[84,98],elite:true,moves:[{kind:"debuff",poison:4,vuln:1,label:"亡者低语"},{kind:"atk",dmg:13,label:"寒冰之触"},{kind:"mixed",dmg:8,block:12,label:"骨盾反噬"}]},
+ mantis:{name:"刀锋螳螂",hp:[88,102],elite:true,moves:[{kind:"atk",dmg:6,hits:4,label:"镰刀乱舞"},{kind:"atk",dmg:18,label:"致命一闪"},{kind:"buff",str:2,label:"磨刀"}]},
+ /* Bosses (enrage below half HP) */
+ boss1:{name:"守关者 · 熔核巨像",hp:[138,138],boss:true,moves:[{kind:"atk",dmg:14,label:"熔岩重拳"},{kind:"atk",dmg:8,hits:3,label:"火山喷发"},{kind:"buff",str:3,label:"地核升温"},{kind:"mixed",dmg:10,block:14,label:"熔岩护甲"}]},
+ boss2:{name:"守关者 · 虚空织者",hp:[175,175],boss:true,moves:[{kind:"debuff",weak:2,vuln:2,label:"虚空缠绕"},{kind:"atk",dmg:11,hits:3,label:"裂隙撕扯"},{kind:"atk",dmg:22,label:"湮灭射线"},{kind:"buff",str:3,label:"吞噬星光"}]},
+ boss3:{name:"星尘之心 · 终焉化身",hp:[205,205],boss:true,moves:[{kind:"atk",dmg:13,hits:3,label:"星屑风暴"},{kind:"debuff",poison:5,label:"终焉污染"},{kind:"atk",dmg:22,label:"超新星咆哮"},{kind:"mixed",dmg:12,block:18,label:"星核壁垒"},{kind:"buff",str:4,label:"觉醒"}]},
+};
+const ACT_POOLS=[
+ {normal:["slime","bat","mushroom","cultist"],elite:["ogre"],boss:"boss1",name:"第一层 · 沉睡星原"},
+ {normal:["golem","spider","knight2","cultist"],elite:["lich","mantis"],boss:"boss2",name:"第二层 · 虚空回廊"},
+ {normal:["knight2","dragon","spider","golem"],elite:["mantis","ogre","lich"],boss:"boss3",name:"第三层 · 星尘之心"},
+];
+
+/* ================= Localization data + card pools =================
+   CARD_META carries the English card text, the archetype (build identity shown on
+   the card) and the character pool. Rewards draft mostly from the hero's own pool
+   (plus "any"), so each hero's build actually comes together. */
+const ARCH_NAME={
+ might:{en:"MIGHT",zh:"力量"},poison:{en:"POISON",zh:"剧毒"},block:{en:"AEGIS",zh:"格挡"},
+ agility:{en:"AGILITY",zh:"疾风"},resonance:{en:"RESONANCE",zh:"共鸣"},utility:{en:"ARCANA",zh:"奥术"}};
+const CARD_META={
+ strike:{en:"Starlight Slash",desc:"Deal <b>6</b> damage.",up:"Deal <b>9</b> damage.",arch:"might",pool:"knight",art:"✦",c1:"#c94f6d",c2:"#571226"},
+ defend:{en:"Stardust Guard",desc:"Gain <b>5</b> Block.",up:"Gain <b>8</b> Block.",arch:"block",pool:"knight",art:"⬟",c1:"#4f8fc9",c2:"#102c4d"},
+ bash:{en:"Meteor Slam",desc:"Deal <b>8</b> damage. Apply <b>2</b> Vulnerable.",up:"Deal <b>11</b> damage. Apply <b>3</b> Vulnerable.",arch:"might",pool:"knight",art:"☄",c1:"#e08a3c",c2:"#571226"},
+ venom:{en:"Venom Spray",desc:"Apply <b>5</b> Poison.",up:"Apply <b>7</b> Poison.",arch:"poison",pool:"witch",art:"☠",c1:"#3fae62",c2:"#12351f"},
+ shiv:{en:"Falling-Star Shiv",desc:"Deal <b>4</b> damage.",up:"Deal <b>6</b> damage.",arch:"agility",pool:"rogue",art:"†",c1:"#6fc3ff",c2:"#102c4d"},
+ spark:{en:"Arcane Spark",desc:"Deal <b>5</b> damage. Draw <b>1</b> card.",up:"Deal <b>7</b> damage. Draw <b>1</b> card.",arch:"agility",pool:"rogue",art:"✧",c1:"#c39bff",c2:"#33134f"},
+ cleave:{en:"Ring Cleave",desc:"Deal <b>8</b> damage.",up:"Deal <b>11</b> damage.",arch:"might",pool:"knight",art:"◐",c1:"#c94f6d",c2:"#3d0d1c"},
+ ironwall:{en:"Ironwall Ward",desc:"Gain <b>8</b> Block.",up:"Gain <b>11</b> Block.",arch:"block",pool:"knight",art:"▦",c1:"#7a8fc9",c2:"#171e4a"},
+ twin:{en:"Twin Starblades",desc:"Deal <b>4</b> damage <b>2</b> times.",up:"Deal <b>5</b> damage <b>2</b> times.",arch:"agility",pool:"rogue",art:"♊",c1:"#6fc3ff",c2:"#1d2a5e"},
+ poisonblade:{en:"Envenomed Dagger",desc:"Deal <b>4</b> damage. Apply <b>3</b> Poison.",up:"Deal <b>6</b> damage. Apply <b>4</b> Poison.",arch:"poison",pool:"witch",art:"♠",c1:"#3fae62",c2:"#0f2c1c"},
+ insight:{en:"Star-Chart Insight",desc:"Draw <b>2</b> cards.",up:"Draw <b>3</b> cards.",arch:"utility",pool:"any",art:"◎",c1:"#4f8fc9",c2:"#102c4d"},
+ weakhex:{en:"Hex of Frailty",desc:"Apply <b>2</b> Weak and <b>2</b> Vulnerable.",up:"Apply <b>3</b> Weak and <b>3</b> Vulnerable.",arch:"poison",pool:"witch",art:"☾",c1:"#8a6fd0",c2:"#241233"},
+ surge:{en:"Starlight Surge",desc:"Gain <b>1</b> Energy.",up:"Gain <b>2</b> Energy.",arch:"utility",pool:"any",art:"ϟ",c1:"#f5b84e",c2:"#7a4a05"},
+ mend:{en:"Glimmer Mend",desc:"Heal <b>5</b> HP. Exhaust.",up:"Heal <b>8</b> HP. Exhaust.",arch:"utility",pool:"any",art:"✚",c1:"#6fe3a5",c2:"#12351f"},
+ heavy:{en:"Cometfall",desc:"Deal <b>16</b> damage.",up:"Deal <b>22</b> damage.",arch:"might",pool:"knight",art:"✺",c1:"#ff8a5f",c2:"#571226"},
+ flurry:{en:"Meteor Flurry",desc:"Deal <b>3</b> damage <b>4</b> times.",up:"Deal <b>4</b> damage <b>4</b> times.",arch:"agility",pool:"rogue",art:"≋",c1:"#6fc3ff",c2:"#33134f"},
+ aegis:{en:"Celestial Aegis",desc:"Gain <b>14</b> Block. Draw <b>1</b> card.",up:"Gain <b>18</b> Block. Draw <b>1</b> card.",arch:"block",pool:"knight",art:"♜",c1:"#8fb8ff",c2:"#171e4a"},
+ toxinstorm:{en:"Toxic Nebula",desc:"Apply <b>9</b> Poison.",up:"Apply <b>12</b> Poison.",arch:"poison",pool:"witch",art:"☁",c1:"#57c96b",c2:"#0d2b18"},
+ warcry:{en:"Battle Fervor",desc:"Gain <b>2</b> Strength.",up:"Gain <b>3</b> Strength.",arch:"might",pool:"knight",art:"♨",c1:"#ff6b7a",c2:"#571226"},
+ plating:{en:"Stardust Plating",desc:"At the start of your turn, gain <b>3</b> Block.",up:"At the start of your turn, gain <b>5</b> Block.",arch:"block",pool:"knight",art:"⬢",c1:"#9fb0e8",c2:"#1a2148"},
+ vamp:{en:"Starfang Bite",desc:"Deal <b>7</b> damage. Heal for half the damage dealt.",up:"Deal <b>10</b> damage. Heal for half the damage dealt.",arch:"agility",pool:"rogue",art:"♆",c1:"#c94f6d",c2:"#241233"},
+ supernova:{en:"Supernova",desc:"Deal <b>30</b> damage.",up:"Deal <b>40</b> damage.",arch:"might",pool:"any",art:"★",c1:"#ffd76b",c2:"#8e2438"},
+ catalyst:{en:"Toxic Catalyst",desc:"<b>Double</b> the enemy's Poison. Exhaust.",up:"<b>Triple</b> the enemy's Poison. Exhaust.",arch:"poison",pool:"witch",art:"⚗",c1:"#a8e063",c2:"#12351f"},
+ timestop:{en:"Time Stasis",desc:"Gain <b>2</b> Energy. Draw <b>3</b> cards. Exhaust.",up:"Gain <b>3</b> Energy. Draw <b>3</b> cards. Exhaust.",arch:"utility",pool:"any",art:"⧗",c1:"#c39bff",c2:"#171e4a"},
+ venomburst:{en:"Venom Starcore",desc:"Deal damage equal to <b>2×</b> the enemy's Poison (Poison stays).",up:"Deal damage equal to <b>3×</b> the enemy's Poison.",arch:"poison",pool:"witch",art:"◆",c1:"#b06fd0",c2:"#241233"},
+ shieldbash:{en:"Aegis Slam",desc:"Deal damage equal to your current Block.",up:"Deal damage equal to your current Block <b>+6</b>.",arch:"block",pool:"knight",art:"⬣",c1:"#8fb8ff",c2:"#102c4d"},
+ bulwark:{en:"Immovable Bulwark",desc:"Your Block no longer expires. At the start of your turn, gain <b>4</b> Block.",up:"Block is retained. At the start of your turn, gain <b>6</b> Block.",arch:"block",pool:"knight",art:"▲",c1:"#aebcf0",c2:"#171e4a"},
+ recycle:{en:"Stardust Recycle",desc:"Discard <b>1</b> random card. Draw <b>2</b> cards. Gain <b>1</b> Energy.",up:"Discard <b>1</b> random card. Draw <b>3</b> cards. Gain <b>1</b> Energy.",arch:"agility",pool:"rogue",art:"♻",c1:"#6fe3a5",c2:"#102c4d"},
+ echo:{en:"Resonance Echo",desc:"Stardust Resonance <b>+2</b>. Draw <b>1</b> card.",up:"Stardust Resonance <b>+3</b>. Draw <b>1</b> card.",arch:"resonance",pool:"any",art:"♪",c1:"#c39bff",c2:"#33134f"},
+ novaheart:{en:"Nova Heart",desc:"Whenever Resonance erupts, deal <b>10</b> extra damage and heal <b>3</b> HP.",up:"Resonance eruptions deal <b>16</b> extra damage and heal <b>5</b> HP.",arch:"resonance",pool:"any",art:"♥",c1:"#ff8fa0",c2:"#571226"},
+ aegisheart:{en:"Starcore Guardian",desc:"Gain <b>3</b> Strength. At the start of your turn, gain <b>4</b> Block.",up:"Gain <b>4</b> Strength. At the start of your turn, gain <b>6</b> Block.",arch:"might",pool:"knight",art:"✜",c1:"#ffd76b",c2:"#33134f"},
+};
+const CHAR_EN={
+ knight:{name:"Yao",role:"Stardust Knight",desc:"A wandering knight with a meteor-iron greatsword, balanced in attack and defense. His slams leave foes exposed — a steady hero for new travelers."},
+ witch:{name:"Vera",role:"Venom Witch",desc:"Raised in the nebula marshes, she lets enemies melt slowly in poison. The longer a fight drags on, the deadlier she becomes."},
+ rogue:{name:"Kage",role:"Meteor Rogue",desc:"A rogue who comes and goes like a falling star. Zero-cost shivs and flurries drop enemies before they can react."}};
+const RELIC_META={
+ ember:{en:"Ember Heart",desc:"Heal 4 HP at the start of each combat.",icon:"♥"},
+ boots:{en:"Meteor Boots",desc:"Draw 2 extra cards on the first turn of each combat.",icon:"≋"},
+ coinpurse:{en:"Bountiful Purse",desc:"Gain 12 extra gold after victories.",icon:"◉"},
+ whetstone:{en:"Starlight Whetstone",desc:"Gain 1 Strength at the start of each combat.",icon:"▲"},
+ shieldgem:{en:"Shield Gem",desc:"Gain 8 Block at the start of each combat.",icon:"◆"},
+ vampfang:{en:"Bloodfang",desc:"Heal 6 HP whenever you slay an enemy.",icon:"†"},
+ energycore:{en:"Starcore Battery",desc:"+1 max Energy each turn.",icon:"ϟ"},
+ luckyclover:{en:"Lucky Clover",desc:"Shop prices are 25% lower.",icon:"♣"},
+ phoenix:{en:"Phoenix Feather",desc:"Revive once at 30% HP when you would die.",icon:"♨"}};
+const ENEMY_EN={slime:"Stardust Slime",bat:"Nightwing Bat",mushroom:"Mushroom Shaman",golem:"Rubble Golem",
+ cultist:"Abyss Cultist",spider:"Webweaver Matriarch",knight2:"Fallen Star Knight",dragon:"Young Star Dragon",
+ ogre:"One-Eyed Ogre",lich:"Starhusk Lich",mantis:"Blade Mantis",
+ boss1:"Warden · Magma Colossus",boss2:"Warden · Void Weaver",boss3:"Heart of Stardust · Final Incarnation"};
+const MOVE_EN={"撞击":"Slam","连环弹跳":"Bounce Barrage","膨胀":"Inflate","撕咬":"Bite","超声尖啸":"Sonic Screech",
+ "俯冲":"Dive","孢子喷吐":"Spore Spit","菌杖敲打":"Staff Smack","菌丝滋养":"Mycelial Nourish","重拳":"Heavy Fist",
+ "岩石皮肤":"Stone Skin","双拳连打":"Twin Fists","吟唱":"Chant","暗影箭":"Shadow Bolt","诅咒凝视":"Cursing Gaze",
+ "蛛网束缚":"Web Snare","毒牙连噬":"Fang Flurry","致命扑击":"Deadly Pounce","暗星斩":"Darkstar Slash",
+ "攻守兼备":"Guarded Strike","黑暗加持":"Dark Blessing","龙爪连抓":"Claw Rake","星焰吐息":"Starflame Breath",
+ "龙鳞硬化":"Scale Hardening","巨棒横扫":"Club Sweep","狂怒":"Frenzy","疯狂乱打":"Mad Flailing",
+ "亡者低语":"Dead Whisper","寒冰之触":"Frost Touch","骨盾反噬":"Bone Shield","镰刀乱舞":"Scythe Dance",
+ "致命一闪":"Fatal Flash","磨刀":"Hone Blades","熔岩重拳":"Magma Fist","火山喷发":"Eruption",
+ "地核升温":"Core Heating","熔岩护甲":"Magma Armor","虚空缠绕":"Void Entangle","裂隙撕扯":"Rift Rend",
+ "湮灭射线":"Annihilation Ray","吞噬星光":"Devour Starlight","星屑风暴":"Stardust Storm","终焉污染":"Final Corruption",
+ "超新星咆哮":"Supernova Roar","星核壁垒":"Starcore Bulwark","觉醒":"Awakening"};
+const ACT_EN=["Act I · Sleeping Starfield","Act II · Void Corridor","Act III · Heart of Stardust"];
+/* Localized lookups (English primary, Chinese secondary on cards) */
+function cardName(id){return LANG==="en"?CARD_META[id].en:CARDS[id].name;}
+function cardSubName(id){return LANG==="en"?CARDS[id].name:CARD_META[id].en;}
+function cardDesc(card){const m=CARD_META[card.id],d=CARDS[card.id];
+  return LANG==="en"?(card.up?m.up:m.desc):(card.up?d.upDesc:d.desc);}
+function charName(c){return LANG==="en"?CHAR_EN[c.id].name:c.name;}
+function charRole(c){return LANG==="en"?CHAR_EN[c.id].role:c.role;}
+function charDesc(c){return LANG==="en"?CHAR_EN[c.id].desc:c.desc;}
+function relicName(id){return LANG==="en"?RELIC_META[id].en:RELICS[id].name;}
+function relicDesc(id){return LANG==="en"?RELIC_META[id].desc:RELICS[id].desc;}
+function enemyName(id){return LANG==="en"?ENEMY_EN[id]:ENEMIES[id].name;}
+function moveLabel(m){return LANG==="en"?(MOVE_EN[m.label]||m.label):m.label;}
+function actName(i){return LANG==="en"?ACT_EN[i]:ACT_POOLS[i].name;}
+
+/* ================= SVG silhouettes =================
+   Heroes and enemies are hand-drawn inline SVG (gradient silhouette + glow),
+   replacing emoji so the arena reads as one consistent art style. */
+const FIG_PAL={
+ knight:["#ffd98a","#b06a1e","#fff3c4"],witch:["#7dffb0","#1e7a4a","#d9ffe9"],rogue:["#8fd0ff","#1d4e7a","#e6f4ff"],
+ slime:["#8dffb0","#2fae62","#eafff1"],bat:["#8a7fd0","#2c2456","#e6e2ff"],mushroom:["#ff9a8a","#8e3a2a","#ffe9e2"],
+ golem:["#b9c6f5","#3d4a7a","#eef1ff"],cultist:["#c39bff","#3d1e6e","#f1eaff"],spider:["#a06fd0","#2c1448","#f1eaff"],
+ knight2:["#9fb0e8","#232c52","#eef1ff"],dragon:["#ffb36b","#8e3a12","#fff0dd"],ogre:["#a8e063","#3d6e1e","#f2ffe2"],
+ lich:["#dfe7ff","#4a5a8a","#ffffff"],mantis:["#b8e986","#3d7a1e","#f4ffe2"],
+ boss1:["#ff8a5f","#7a1e05","#ffe9dd"],boss2:["#c39bff","#2c0d52","#f6eaff"],boss3:["#ffd76b","#8e2438","#fff6dd"],
+ star:["#ffd76b","#b06a1e","#fff6dd"],merchant:["#f5c66b","#7a4a05","#fff3c4"],camp:["#ffb36b","#8e3a12","#fff0dd"]};
+function figureSVG(kind,size){
+  const [hi,lo,eye]=FIG_PAL[kind]||FIG_PAL.star, gid="fg"+kind;
+  const F=`fill="url(#${gid})"`, A=`fill="${hi}"`, E=`fill="${eye}"`, D=`fill="rgba(8,10,30,.55)"`;
+  const body={
+   knight:`<path d="M100 22 L118 58 L82 58 Z" ${A}/><path d="M62 70 Q100 48 138 70 L146 168 Q100 186 54 168 Z" ${F}/><rect x="70" y="86" width="60" height="9" rx="4" ${D}/><path d="M138 62 L182 18 L190 26 L150 78 Z" ${E}/><path d="M34 92 L62 82 L62 140 Q48 158 34 140 Z" ${F} stroke="${hi}" stroke-width="3"/>`,
+   witch:`<path d="M100 6 L138 74 Q100 60 62 74 Z" ${F}/><ellipse cx="100" cy="76" rx="52" ry="11" ${F}/><path d="M74 88 Q100 76 126 88 L142 178 Q100 192 58 178 Z" ${F}/><line x1="152" y1="52" x2="140" y2="178" stroke="${hi}" stroke-width="6" stroke-linecap="round"/><circle cx="154" cy="44" r="13" ${A}/>`,
+   rogue:`<path d="M100 26 Q142 40 140 92 L152 176 Q100 192 48 176 L60 92 Q58 40 100 26 Z" ${F}/><path d="M72 78 Q100 62 128 78 Q124 112 100 118 Q76 112 72 78 Z" ${D}/><path d="M40 120 L14 168 L26 174 L54 132 Z" ${E}/><path d="M160 120 L186 168 L174 174 L146 132 Z" ${E}/>`,
+   slime:`<path d="M28 164 Q24 84 100 78 Q176 84 172 164 Q136 180 100 172 Q64 180 28 164 Z" ${F}/><circle cx="72" cy="126" r="9" ${D}/><circle cx="128" cy="126" r="9" ${D}/><path d="M84 150 Q100 160 116 150" stroke="rgba(8,10,30,.55)" stroke-width="6" fill="none" stroke-linecap="round"/><circle cx="64" cy="100" r="10" fill="rgba(255,255,255,.5)"/>`,
+   bat:`<path d="M96 92 Q40 40 8 66 Q30 92 18 122 Q52 112 78 138 Z" ${F}/><path d="M104 92 Q160 40 192 66 Q170 92 182 122 Q148 112 122 138 Z" ${F}/><ellipse cx="100" cy="118" rx="30" ry="42" ${F}/><path d="M78 84 L70 52 L94 72 Z" ${F}/><path d="M122 84 L130 52 L106 72 Z" ${F}/><circle cx="89" cy="108" r="5" ${E}/><circle cx="111" cy="108" r="5" ${E}/><path d="M92 130 L97 142 L102 130 L107 142 L112 130" fill="#fff"/>`,
+   mushroom:`<path d="M22 96 Q100 8 178 96 Q100 118 22 96 Z" ${F}/><circle cx="66" cy="66" r="13" fill="rgba(255,255,255,.75)"/><circle cx="126" cy="50" r="10" fill="rgba(255,255,255,.75)"/><circle cx="146" cy="80" r="8" fill="rgba(255,255,255,.6)"/><path d="M74 104 L126 104 L136 176 Q100 188 64 176 Z" fill="#e8dcc8"/><circle cx="88" cy="136" r="6" ${D}/><circle cx="112" cy="136" r="6" ${D}/>`,
+   golem:`<path d="M58 44 L142 44 L156 96 L138 176 L62 176 L44 96 Z" ${F}/><path d="M58 44 L100 84 L142 44 M44 96 L100 84 L156 96 M100 84 L100 176" stroke="rgba(8,10,30,.4)" stroke-width="4" fill="none"/><circle cx="80" cy="70" r="7" ${E}/><circle cx="120" cy="70" r="7" ${E}/><path d="M30 100 L52 92 L48 160 L26 150 Z" ${F}/><path d="M170 100 L148 92 L152 160 L174 150 Z" ${F}/>`,
+   cultist:`<path d="M100 30 Q140 48 136 96 L148 178 Q100 192 52 178 L64 96 Q60 48 100 30 Z" ${F}/><ellipse cx="100" cy="84" rx="26" ry="32" ${D}/><circle cx="90" cy="80" r="5" ${E}/><circle cx="110" cy="80" r="5" ${E}/><circle cx="100" cy="146" r="16" ${A}/><circle cx="100" cy="146" r="26" fill="none" stroke="${hi}" stroke-width="3" opacity=".6"/>`,
+   spider:`<g stroke="${lo}" stroke-width="9" stroke-linecap="round" fill="none"><path d="M66 104 L18 74"/><path d="M62 126 L12 126"/><path d="M66 148 L22 182"/><path d="M134 104 L182 74"/><path d="M138 126 L188 126"/><path d="M134 148 L178 182"/></g><ellipse cx="100" cy="128" rx="46" ry="52" ${F}/><circle cx="100" cy="82" r="26" ${F}/><circle cx="90" cy="78" r="6" ${E}/><circle cx="110" cy="78" r="6" ${E}/><circle cx="100" cy="140" r="14" ${A} opacity=".8"/>`,
+   dragon:`<path d="M118 96 Q168 30 194 44 Q176 84 186 118 Q150 104 128 126 Z" ${F}/><path d="M58 178 Q44 110 84 84 Q72 52 104 34 L150 52 L118 74 Q146 96 132 140 Q150 168 128 182 Z" ${F}/><path d="M96 36 L84 12 L112 26 Z" ${A}/><circle cx="116" cy="54" r="6" ${E}/><path d="M58 178 Q26 186 14 162 Q40 160 52 146 Z" ${F}/>`,
+   ogre:`<ellipse cx="100" cy="122" rx="56" ry="62" ${F}/><circle cx="100" cy="58" r="36" ${F}/><circle cx="100" cy="56" r="15" fill="#fff"/><circle cx="100" cy="56" r="7" ${D}/><path d="M78 88 Q100 100 122 88 L114 104 L104 92 L96 104 L86 92 Z" fill="#fff"/><path d="M150 84 L186 30 L198 42 L166 104 Z" fill="#8a5a2a"/><path d="M44 110 Q20 140 34 168 L58 156 Q52 130 44 110 Z" ${F}/>`,
+   lich:`<path d="M64 178 L76 108 L124 108 L136 178 Q100 190 64 178 Z" ${F}/><path d="M62 62 Q62 22 100 22 Q138 22 138 62 Q138 92 120 100 L120 118 L80 118 L80 100 Q62 92 62 62 Z" fill="#eef1ff"/><circle cx="82" cy="66" r="11" ${D}/><circle cx="118" cy="66" r="11" ${D}/><circle cx="82" cy="66" r="4" ${A}/><circle cx="118" cy="66" r="4" ${A}/><path d="M70 30 L82 8 L96 26 L108 6 L120 26 L132 10 L134 34 Q100 22 70 30 Z" ${A}/>`,
+   mantis:`<ellipse cx="100" cy="132" rx="30" ry="52" ${F}/><path d="M100 84 L76 44 Q100 30 124 44 Z" ${F}/><path d="M84 40 Q64 12 44 16 M116 40 Q136 12 156 16" stroke="${hi}" stroke-width="5" fill="none" stroke-linecap="round"/><circle cx="88" cy="58" r="7" ${E}/><circle cx="112" cy="58" r="7" ${E}/><path d="M72 104 Q28 84 22 40 Q58 62 84 84 Z" ${F}/><path d="M128 104 Q172 84 178 40 Q142 62 116 84 Z" ${F}/>`,
+   boss1:`<path d="M100 14 L168 178 L32 178 Z" ${F}/><path d="M100 14 L126 66 Q100 80 74 66 Z" fill="#ffd76b"/><path d="M100 80 L88 118 L108 142 L96 176" stroke="#ffd76b" stroke-width="7" fill="none" stroke-linecap="round"/><circle cx="76" cy="112" r="7" ${E}/><circle cx="124" cy="112" r="7" ${E}/>`,
+   boss2:`<circle cx="100" cy="100" r="84" fill="none" stroke="${hi}" stroke-width="3" opacity=".55"/><circle cx="100" cy="100" r="58" fill="none" stroke="${hi}" stroke-width="3" opacity=".7"/><g stroke="${lo}" stroke-width="10" stroke-linecap="round" fill="none"><path d="M64 108 L14 70"/><path d="M60 134 L8 140"/><path d="M136 108 L186 70"/><path d="M140 134 L192 140"/></g><ellipse cx="100" cy="126" rx="48" ry="56" ${F}/><circle cx="100" cy="80" r="28" ${F}/><circle cx="88" cy="76" r="7" ${E}/><circle cx="112" cy="76" r="7" ${E}/><circle cx="100" cy="138" r="17" ${A}/>`,
+   boss3:`<path d="M14 100 Q100 8 186 100 Q100 192 14 100 Z" fill="#f6eaff"/><circle cx="100" cy="100" r="46" ${F}/><circle cx="100" cy="100" r="20" ${D}/><circle cx="100" cy="100" r="8" ${A}/><g stroke="${hi}" stroke-width="6" stroke-linecap="round"><path d="M100 8 L100 34"/><path d="M34 34 L52 56"/><path d="M166 34 L148 56"/><path d="M100 192 L100 166"/></g>`,
+   star:`<path d="M100 12 L122 74 L188 76 L136 116 L154 180 L100 142 L46 180 L64 116 L12 76 L78 74 Z" ${F}/><circle cx="100" cy="102" r="17" ${A}/>`,
+   merchant:`<path d="M52 84 Q100 60 148 84 L158 178 Q100 192 42 178 Z" ${F}/><circle cx="100" cy="62" r="30" ${F}/><path d="M58 52 Q100 24 142 52 L142 64 Q100 44 58 64 Z" ${A}/><circle cx="100" cy="132" r="20" ${A}/><text x="100" y="142" text-anchor="middle" font-size="26" font-weight="900" fill="#4a2c05">◉</text>`,
+   camp:`<path d="M100 16 Q132 66 124 108 Q150 92 146 138 Q140 182 100 182 Q60 182 54 138 Q50 92 76 108 Q68 66 100 16 Z" ${F}/><path d="M100 84 Q120 118 112 148 Q104 168 100 168 Q88 150 90 124 Q92 100 100 84 Z" fill="#ffd76b"/><rect x="48" y="176" width="104" height="13" rx="6" fill="#8a5a2a" transform="rotate(-4 100 182)"/>`
+  };
+  const inner=body[kind]||body.star;
+  return `<svg class="figsvg" width="${size||150}" height="${size||150}" viewBox="0 0 200 200" aria-hidden="true"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${hi}"/><stop offset="1" stop-color="${lo}"/></linearGradient></defs>${inner}</svg>`;
+}
+
+/* ================= Run state ================= */
+let G=null;
+function newGame(char){
+  G={char,hp:char.hp,maxHp:char.hp,gold:char.gold,deck:char.deck.map(id=>makeCard(id)),
+     relics:[],act:0,floor:0,kills:0,turns:0,map:null,node:null,combat:null,phoenixUsed:false,removeCost:75};
+  updateHUD();
+}
+function hasRelic(id){return G&&G.relics.includes(id);}
+function updateHUD(){
+  const show=!!G;
+  ["hud-hp","hud-gold","hud-floor","btn-deck"].forEach(id=>$("#"+id).style.display=show?"flex":"none");
+  if(!G)return;
+  $("#hud-hpfill").style.width=clamp(G.hp/G.maxHp*100,0,100)+"%";
+  $("#hud-hptext").textContent=`${Math.max(0,G.hp)}/${G.maxHp}`;
+  $("#hud-goldtext").textContent=G.gold;
+  $("#hud-floortext").textContent=t("hudFloor",G.act+1,G.floor);
+  $("#relicsbar").innerHTML=G.relics.map(id=>`<div class="relicchip" title="${relicName(id)}: ${relicDesc(id)}">${RELIC_META[id].icon}</div>`).join("");
+}
+$("#btn-deck").onclick=()=>{if(!G)return;SFX.click();
+  showModal(`<h3>♠ ${t("deckTitle",G.deck.length)}</h3><div class="deckgrid">${[...G.deck].sort((a,b)=>CARDS[a.id].cost-CARDS[b.id].cost).map(c=>cardHTML(c,"static")).join("")}</div><br><button class="bigbtn" onclick="closeModal()">${t("close")}</button>`);};
+function screen(html){$("#main").innerHTML=`<div class="screen on">${html}</div>`;}
+/* ================= Title / hero select ================= */
+function showStart(){
+  G=null;updateHUD();RERENDER=showStart;
+  screen(`
+    <div class="floatcards"><span>♠</span><span>★</span><span>☾</span><span>♞</span></div>
+    <h1 class="title">${t("title")}</h1>
+    <div class="subtitle">${t("subtitle")}</div>
+    <p class="lore">${t("lore")}</p>
+    <button class="bigbtn" id="btn-start">${t("start")}</button>
+    <div style="height:16px"></div>
+    <button class="ghostbtn" onclick="document.querySelector('#btn-help').click()">${t("howto")}</button>
+    <p style="color:#5f6fae;font-size:12px;margin-top:30px;letter-spacing:2px">${t("foot")}</p>`);
+  $("#btn-start").onclick=()=>{audio();SFX.buff();showChars();};
+}
+function showChars(){
+  RERENDER=showChars;
+  screen(`
+    <h2 class="sec">${t("chooseHero")}</h2>
+    <div class="secsub">${t("chooseSub")}</div>
+    <div class="row">${CHARS.map((c,i)=>`
+      <div class="char" data-i="${i}" style="--glow:${c.glow}">
+        <div class="face">${figureSVG(c.id,128)}</div><h3>${charName(c)}</h3><div class="role">${charRole(c)}</div>
+        <p>${charDesc(c)}</p>
+        <div class="meta">♥ ${t("hp")} ${c.hp} &nbsp;·&nbsp; ◉ ${t("gold")} ${c.gold}<br>♠ ${t("starterDeck",c.deck.length)}</div>
+      </div>`).join("")}</div>`);
+  document.querySelectorAll(".char").forEach(el=>el.onclick=()=>{
+    SFX.buff();newGame(CHARS[+el.dataset.i]);startAct(0);
+    toast(t("journeyBegins",charName(G.char)));
+  });
+}
+/* ================= Branching star map ================= */
+const NODE_ICON={battle:"✕",elite:"♞",shop:"◉",rest:"♨",event:"?",boss:"♛",start:"⚑"};
+const NODE_NAME={battle:{en:"Battle",zh:"普通战斗"},elite:{en:"Elite",zh:"精英战斗"},shop:{en:"Shop",zh:"商店"},
+ rest:{en:"Rest site",zh:"休息点"},event:{en:"Mystery event",zh:"未知事件"},boss:{en:"Warden",zh:"守关者"},start:{en:"Start",zh:"起点"}};
+function genMap(act){
+  const layers=8,cols=5,nodes=[];
+  for(let L=0;L<layers;L++){
+    const count=L===0?1:(L===layers-1?1:rand(2,3));
+    const xs=count===1?[2]:shuffle([0,1,2,3,4]).slice(0,count).sort();
+    const layer=[];
+    xs.forEach(x=>{
+      let type;
+      if(L===0)type="start";
+      else if(L===layers-1)type="boss";
+      else if(L===layers-2)type=pick(["rest","rest","shop"]);
+      else{const r=Math.random();type=r<0.52?"battle":r<0.66?"event":r<0.79?"elite":r<0.9?"shop":"rest";}
+      const node={id:`${L}-${x}`,layer:L,x,type,next:[],done:false};
+      layer.push(node);nodes.push(node);
+    });
+    if(L>0){
+      const prev=nodes.filter(n=>n.layer===L-1);
+      layer.forEach(n=>{
+        const sorted=[...prev].sort((a,b)=>Math.abs(a.x-n.x)-Math.abs(b.x-n.x));
+        sorted.slice(0,rand(1,2)).forEach(p=>{if(!p.next.includes(n.id))p.next.push(n.id);});
+      });
+      prev.forEach(p=>{if(p.next.length===0){const t=[...layer].sort((a,b)=>Math.abs(a.x-p.x)-Math.abs(b.x-p.x))[0];p.next.push(t.id);}});
+    }
+  }
+  return{nodes,current:nodes[0].id};
+}
+function startAct(act){
+  G.act=act;G.map=genMap(act);G.node=G.map.nodes[0];G.node.done=true;
+  updateHUD();showMap();
+}
+function availNodes(){
+  return G.node.next.map(id=>G.map.nodes.find(n=>n.id===id));
+}
+function showMap(){
+  const W=900,H=560,padX=90,padY=54;
+  const pos=n=>({x:padX+n.x*(W-padX*2)/4,y:H-padY-n.layer*(H-padY*2)/7});
+  const avail=availNodes().map(n=>n.id);
+  let edges="",circles="";
+  G.map.nodes.forEach(n=>{const p=pos(n);n.next.forEach(id=>{const t=G.map.nodes.find(m=>m.id===id),q=pos(t);
+    const active=n.id===G.node.id;
+    edges+=`<line x1="${p.x}" y1="${p.y}" x2="${q.x}" y2="${q.y}" stroke="${active?"#f5c66b":"rgba(150,165,230,.28)"}" stroke-width="${active?3:2}" stroke-dasharray="${active?"":"5 6"}"/>`;});});
+  G.map.nodes.forEach(n=>{const p=pos(n),isAvail=avail.includes(n.id),isCur=n.id===G.node.id;
+    const fill=isCur?"#f5c66b":n.done?"#2c3a75":isAvail?"#3d2a72":"#1a2148";
+    const stroke=isCur?"#ffe3a3":isAvail?"#c39bff":"rgba(160,175,240,.4)";
+    circles+=`<g class="node ${isAvail?"avail":""}" data-id="${n.id}">
+      ${isAvail?`<circle cx="${p.x}" cy="${p.y}" r="34" fill="rgba(195,155,255,.18)"><animate attributeName="r" values="30;38;30" dur="1.6s" repeatCount="indefinite"/><animate attributeName="opacity" values=".8;.25;.8" dur="1.6s" repeatCount="indefinite"/></circle>`:""}
+      <circle cx="${p.x}" cy="${p.y}" r="${n.type==="boss"?31:25}" fill="${fill}" stroke="${stroke}" stroke-width="${isCur?3.5:2.2}"/>
+      <text x="${p.x}" y="${p.y+9}" text-anchor="middle" font-size="${n.type==="boss"?30:23}" fill="#ffe3a3" font-weight="900">${NODE_ICON[n.type]}</text>
+      ${isCur?`<text x="${p.x}" y="${p.y-38}" text-anchor="middle" font-size="24" fill="#ffe3a3">✦</text>`:""}
+      <title>${NODE_NAME[n.type][LANG]}</title></g>`;});
+  RERENDER=showMap;
+  screen(`
+    <h2 class="sec">${actName(G.act)}</h2>
+    <div class="secsub">${t("mapHint",G.hp,G.maxHp,G.gold)}</div>
+    <div id="mapwrap"><svg id="mapsvg" viewBox="0 0 ${W} ${H}">${edges}${circles}</svg>
+    <div class="legend"><span>✕ ${t("legendBattle")}</span><span>♞ ${t("legendElite")}</span><span>◉ ${t("legendShop")}</span><span>♨ ${t("legendRest")}</span><span>? ${t("legendEvent")}</span><span>♛ ${t("legendBoss")}</span></div></div>`);
+  document.querySelectorAll(".node.avail").forEach(el=>el.onclick=()=>{
+    const node=G.map.nodes.find(n=>n.id===el.dataset.id);
+    SFX.click();enterNode(node);
+  });
+}
+function enterNode(node){
+  G.node=node;node.done=true;G.floor++;updateHUD();
+  if(node.type==="battle")startCombat(pick(ACT_POOLS[G.act].normal),"normal");
+  else if(node.type==="elite")startCombat(pick(ACT_POOLS[G.act].elite),"elite");
+  else if(node.type==="boss")startCombat(ACT_POOLS[G.act].boss,"boss");
+  else if(node.type==="shop")showShop();
+  else if(node.type==="rest")showRest();
+  else if(node.type==="event")showEvent();
+}
+/* ================= Combat ================= */
+function scaleHp(base,act,kind){
+  let hp=rand(base[0],base[1]);
+  if(kind==="normal")hp=Math.round(hp*(1+act*0.28));
+  if(kind==="elite")hp=Math.round(hp*(1+act*0.22));
+  return hp;
+}
+function startCombat(enemyId,kind){
+  const def=ENEMIES[enemyId];
+  const hp=scaleHp(def.hp,G.act,kind);
+  const c={
+    kind,enemyId,turn:0,energy:3,maxEnergy:3+(hasRelic("energycore")?1:0),
+    draw:shuffle(G.deck.map(card=>({...card}))),hand:[],discard:[],exhausted:[],
+    hero:{hp:G.hp,maxHp:G.maxHp,block:0,plating:0,status:{str:0,weak:0,vuln:0,poison:0}},
+    enemy:{id:enemyId,name:def.name,boss:!!def.boss,elite:!!def.elite,hp,maxHp:hp,block:0,status:{str:0,weak:0,vuln:0,poison:0},move:null,lastMove:-1},
+    busy:false,over:false,
+  };
+  G.combat=c;
+  if(hasRelic("ember")){c.hero.hp=clamp(c.hero.hp+4,0,c.hero.maxHp);}
+  if(hasRelic("whetstone"))c.hero.status.str+=1;
+  if(hasRelic("shieldgem"))c.hero.block+=8;
+  pickIntent(c);
+  renderCombat();
+  toast(t(kind==="boss"?"bossAppears":kind==="elite"?"eliteAppears":"enemyAppears",enemyName(enemyId)));
+  setTimeout(()=>startTurn(true),650);
+}
+function pickIntent(c){
+  const moves=ENEMIES[c.enemyId].moves;
+  let i;do{i=rand(0,moves.length-1);}while(moves.length>1&&i===c.enemy.lastMove&&Math.random()<0.75);
+  c.enemy.lastMove=i;c.enemy.move=moves[i];
+}
+function intentText(c){
+  const m=c.enemy.move,e=c.enemy;
+  const dmg=m.dmg?calcAtk(m.dmg,e,c.hero):0;
+  if(m.kind==="atk")return{cls:"",txt:`✕ ${moveLabel(m)} ${dmg}${m.hits>1?" × "+m.hits:""}`};
+  if(m.kind==="def")return{cls:"buff",txt:`⬟ ${moveLabel(m)}`};
+  if(m.kind==="buff")return{cls:"buff",txt:`⬆ ${moveLabel(m)}`};
+  if(m.kind==="debuff")return{cls:"debuff",txt:`◎ ${moveLabel(m)}`};
+  return{cls:"",txt:`✕⬟ ${moveLabel(m)} ${dmg}`};
+}
+function calcAtk(base,attacker,defender){
+  let d=base+(attacker.status.str||0);
+  if(attacker.status.weak>0)d=Math.floor(d*0.75);
+  if(defender.status.vuln>0)d=Math.floor(d*1.5);
+  return Math.max(0,d);
+}
+function badgesHTML(f,isHero){
+  const s=f.status;let h="";
+  if(f.block>0)h+=`<span class="badge block">⬟ ${t("block")} ${f.block}</span>`;
+  if(s.str)h+=`<span class="badge str">▲ ${t("strength")} ${s.str}</span>`;
+  if(s.poison>0)h+=`<span class="badge poison">☠ ${t("poison")} ${s.poison}</span>`;
+  if(s.vuln>0)h+=`<span class="badge vuln">♥ ${t("vulnerable")} ${s.vuln}</span>`;
+  if(s.weak>0)h+=`<span class="badge vuln">◎ ${t("weak")} ${s.weak}</span>`;
+  if(isHero&&f.plating>0)h+=`<span class="badge block">⬢ ${t("plating")} ${f.plating}</span>`;
+  return h||`<span class="badge" style="opacity:.45">${t("noStatus")}</span>`;
+}
+function renderCombat(){
+  const c=G.combat;if(!c)return;
+  RERENDER=renderCombat;
+  const it=intentText(c);
+  const handHTML=c.hand.map((card,i)=>{
+    const d=CARDS[card.id],cant=c.energy<d.cost||c.busy||c.over;
+    const rot=c.hand.length>1?(i-(c.hand.length-1)/2)*3.2:0;
+    const lift=Math.abs(i-(c.hand.length-1)/2)*5;
+    return cardHTML(card,cant?"cant":"").replace('class="card',`style="transform:rotate(${rot}deg) translateY(${lift}px)" class="card`);
+  }).join("");
+  $("#main").innerHTML=`<div class="screen on" id="combat">
+    <div id="arena">
+      <div class="fighter" id="hero-fig">
+        <div class="fname">${charName(G.char)} · ${charRole(G.char)}</div>
+        <div class="body">${figureSVG(G.char.id,168)}</div>
+        <div class="fhp hero"><i style="width:${clamp(c.hero.hp/c.hero.maxHp*100,0,100)}%"></i><span>♥ ${Math.max(0,c.hero.hp)} / ${c.hero.maxHp}</span></div>
+        <div class="badges">${badgesHTML(c.hero,true)}</div>
+      </div>
+      <div id="vs">VS</div>
+      <div class="fighter ${c.enemy.boss?'bossfig':''}" id="enemy-fig">
+        <div class="intent ${it.cls}">${it.txt}</div>
+        <div class="fname">${enemyName(c.enemy.id)}</div>
+        <div class="body">${figureSVG(c.enemy.id,c.enemy.boss?196:168)}</div>
+        <div class="fhp"><i style="width:${clamp(c.enemy.hp/c.enemy.maxHp*100,0,100)}%"></i><span>♥ ${Math.max(0,c.enemy.hp)} / ${c.enemy.maxHp}</span></div>
+        <div class="badges">${badgesHTML(c.enemy,false)}</div>
+      </div>
+    </div>
+    <div id="combatbar">
+      <div id="handrow">
+        <div class="pile"><div class="pcard">✦</div><label>${t("drawPile",c.draw.length)}</label></div>
+        <div id="energy"><div class="orb">${c.energy}/${c.maxEnergy}</div><label>${t("energy")}</label></div>
+        <div id="hand">${handHTML||`<div style="color:#93a3d9;letter-spacing:3px;padding-bottom:70px">${t("emptyHand")}</div>`}</div>
+        <div id="resonance"><div class="pips">${[0,1,2,3,4].map(i=>`<span class="pip ${i<(c.resonance||0)?'on':''}"></span>`).join("")}</div><label>${t("resonance")} ${(c.resonance||0)}/5</label></div>
+        <div id="endturn"><button id="btn-end" ${c.busy||c.over?"disabled":""}>${t("endTurn")}</button></div>
+        <div class="pile discard"><div class="pcard">♻</div><label>${t("discardPile",c.discard.length)}</label></div>
+      </div>
+      <div id="turninfo">${t("turnInfo",c.turn)}</div>
+    </div>
+  </div>`;
+  document.querySelectorAll("#hand .card").forEach(el=>{
+    el.onclick=()=>playCard(+el.dataset.uid);
+  });
+  const btn=$("#btn-end");if(btn)btn.onclick=endTurn;
+  updateHUD();
+}
+function floatNum(figId,text,color){
+  const fig=document.getElementById(figId);if(!fig)return;
+  const el=document.createElement("div");el.className="floatnum";el.textContent=text;el.style.color=color||"#ff8fa0";
+  el.style.left=(38+Math.random()*24)+"%";el.style.top="26%";
+  fig.appendChild(el);setTimeout(()=>el.remove(),1100);
+}
+function animFig(figId,cls){const f=document.getElementById(figId);if(!f)return;f.classList.remove(cls);void f.offsetWidth;f.classList.add(cls);setTimeout(()=>f.classList.remove(cls),520);}
+function addStatus(f,key,n){f.status[key]=(f.status[key]||0)+n;}
+function gainBlock(g,n){g.hero.block+=n;floatNum("hero-fig","⬟+"+n,"#8fd0ff");SFX.block();}
+function healHero(g,n){if(n<=0)return;g.hero.hp=clamp(g.hero.hp+n,0,g.hero.maxHp);floatNum("hero-fig","✚+"+n,"#7dffb0");SFX.heal();}
+function dealDamage(g,base){
+  const e=g.enemy;if(e.hp<=0)return 0;
+  const raw=calcAtk(base,g.hero,e);
+  const blocked=Math.min(e.block,raw);e.block-=blocked;
+  const dealt=raw-blocked;e.hp-=dealt;
+  animFig("hero-fig","atk");animFig("enemy-fig","hit");
+  floatNum("enemy-fig",dealt>0?"-"+dealt:t("blocked"),dealt>0?"#ff8fa0":"#8fd0ff");
+  SFX.atk();
+  if(e.boss&&!e.enraged&&e.hp>0&&e.hp<=e.maxHp/2){e.enraged=true;addStatus(e,"str",3);toast(t("enraged",enemyName(e.id)));SFX.heavy();}
+  return dealt;
+}
+function damageHero(g,base,attacker){
+  const h=g.hero;if(h.hp<=0)return;
+  const raw=attacker?calcAtk(base,attacker,h):base;
+  const blocked=Math.min(h.block,raw);h.block-=blocked;
+  const dealt=raw-blocked;h.hp-=dealt;
+  animFig("enemy-fig","eatk");animFig("hero-fig","hit");
+  floatNum("hero-fig",dealt>0?"-"+dealt:t("blocked"),dealt>0?"#ff8fa0":"#8fd0ff");
+  if(dealt>0)SFX.hurt();else SFX.block();
+}
+function drawCards(g,n){
+  for(let i=0;i<n;i++){
+    if(g.hand.length>=10)break;
+    if(g.draw.length===0){if(g.discard.length===0)break;g.draw=shuffle(g.discard);g.discard=[];toast(t("reshuffle"));}
+    g.hand.push(g.draw.pop());
+  }
+  SFX.draw();
+}
+
+/* Stardust Resonance — the signature system: every card played adds 1 charge;
+   at 5 charges it erupts for bonus damage and a draw (Nova Heart amplifies it). */
+/* Full-screen eruption flash + banner + arena shake */
+function showBurst(){
+  const b=$("#burst");if(!b)return;
+  $("#burst-text").textContent=t("burst");
+  b.classList.remove("on");void b.offsetWidth;b.classList.add("on");
+  const arena=$("#arena");
+  if(arena){arena.classList.remove("shake");void arena.offsetWidth;arena.classList.add("shake");}
+  setTimeout(()=>b.classList.remove("on"),1200);
+}
+function gainResonance(g,n){
+  g.resonance=(g.resonance||0)+n;
+  while(g.resonance>=5){
+    g.resonance-=5;
+    showBurst();
+    const bonus=g.hero.novaheart? (g.hero.novaheart>=2?16:10):0;
+    dealDamage(g,8+bonus);
+    if(g.hero.novaheart)healHero(g,g.hero.novaheart>=2?5:3);
+    drawCards(g,1);
+    SFX.heavy();
+  }
+}
+function playCard(uid){
+  const c=G.combat;if(!c||c.busy||c.over)return;
+  const idx=c.hand.findIndex(x=>x.uid===uid);if(idx<0)return;
+  const card=c.hand[idx],d=CARDS[card.id];
+  if(c.energy<d.cost){toast(t("noEnergy"));SFX.hurt();return;}
+  c.energy-=d.cost;c.hand.splice(idx,1);
+  SFX.card();
+  d.fx(c,card);
+  if(!c.over)gainResonance(c,1);
+  if(d.type==="pow"||d.exhaust)c.exhausted.push(card);else c.discard.push(card);
+  renderCombat();
+  checkCombatEnd();
+}
+function tickStatuses(f,figId){
+  const s=f.status;
+  if(s.poison>0&&f.hp>0){f.hp-=s.poison;floatNum(figId,"☠-"+s.poison,"#7dffb0");s.poison--;SFX.poison();}
+  ["weak","vuln"].forEach(k=>{if(s[k]>0)s[k]--;});
+}
+function startTurn(first){
+  const c=G.combat;if(!c||c.over)return;
+  c.turn++;G.turns++;
+  c.energy=c.maxEnergy;
+  if(!first&&!c.hero.keepBlock)c.hero.block=0;
+  if(c.hero.plating>0)c.hero.block+=c.hero.plating;
+  const drawN=5+(first&&hasRelic("boots")?2:0);
+  drawCards(c,drawN);
+  c.busy=false;
+  renderCombat();
+}
+function endTurn(){
+  const c=G.combat;if(!c||c.busy||c.over)return;
+  c.busy=true;SFX.click();
+  c.discard.push(...c.hand);c.hand=[];
+  renderCombat();
+  setTimeout(()=>{
+    if(c.over)return;
+    tickStatuses(c.enemy,"enemy-fig");renderCombat();
+    if(checkCombatEnd())return;
+    setTimeout(()=>enemyAct(),620);
+  },480);
+}
+function enemyAct(){
+  const c=G.combat;if(!c||c.over)return;
+  const m=c.enemy.move,e=c.enemy;
+  e.block=0;
+  const apply=()=>{
+    if(m.kind==="atk"||m.kind==="mixed"){
+      const hits=m.hits||1;
+      for(let i=0;i<hits;i++)setTimeout(()=>{damageHero(c,m.dmg,e);renderCombat();checkCombatEnd();},i*340);
+    }
+    if(m.kind==="def"||m.kind==="mixed"){e.block+=(m.block||0);floatNum("enemy-fig","⬟+"+(m.block||0),"#8fd0ff");SFX.block();}
+    if(m.str){addStatus(e,"str",m.str);floatNum("enemy-fig","▲+"+m.str,"#ffb36b");SFX.buff();}
+    if(m.poison){addStatus(c.hero,"poison",m.poison);floatNum("hero-fig",t("poisonPlus",m.poison),"#7dffb0");SFX.poison();}
+    if(m.weak){addStatus(c.hero,"weak",m.weak);floatNum("hero-fig",t("weakPlus",m.weak),"#c39bff");SFX.buff();}
+    if(m.vuln){addStatus(c.hero,"vuln",m.vuln);floatNum("hero-fig",t("vulnPlus",m.vuln),"#c39bff");SFX.buff();}
+    renderCombat();
+  };
+  apply();
+  const wait=650+((m.hits||1)-1)*340;
+  setTimeout(()=>{
+    if(c.over||checkCombatEnd())return;
+    tickStatuses(c.hero,"hero-fig");renderCombat();
+    if(checkCombatEnd())return;
+    pickIntent(c);
+    setTimeout(()=>startTurn(false),420);
+  },wait);
+}
+function checkCombatEnd(){
+  const c=G.combat;if(!c||c.over)return c&&c.over;
+  if(c.enemy.hp<=0){
+    c.over=true;animFig("enemy-fig","dead");SFX.win();
+    G.hp=clamp(c.hero.hp,1,G.maxHp);G.kills++;
+    if(hasRelic("vampfang"))G.hp=clamp(G.hp+6,0,G.maxHp);
+    updateHUD();
+    setTimeout(()=>combatVictory(c),1150);
+    return true;
+  }
+  if(c.hero.hp<=0){
+    if(hasRelic("phoenix")&&!G.phoenixUsed){
+      G.phoenixUsed=true;c.hero.hp=Math.ceil(c.hero.maxHp*0.3);
+      toast(t("phoenix"));SFX.heal();renderCombat();
+      return false;
+    }
+    c.over=true;animFig("hero-fig","dead");SFX.lose();
+    setTimeout(()=>showEnd(false),1300);
+    return true;
+  }
+  return false;
+}
+/* ================= Post-combat rewards ================= */
+/* Draft a random card by rarity. With `preferred`, restrict to the hero's own
+   character pool plus neutral cards so archetypes actually come together. */
+function randomCardId(preferred){
+  const r=Math.random();
+  const rarity=r<0.55?"common":r<0.88?"uncommon":"rare";
+  let pool=Object.keys(CARDS).filter(id=>CARDS[id].rarity===rarity);
+  if(preferred&&G){
+    const own=pool.filter(id=>CARD_META[id].pool===G.char.id||CARD_META[id].pool==="any");
+    if(own.length)pool=own;
+  }
+  return pick(pool.length?pool:Object.keys(CARDS).filter(id=>CARDS[id].rarity==="common"));
+}
+function randomRelic(){
+  const pool=Object.keys(RELICS).filter(id=>!G.relics.includes(id));
+  return pool.length?pick(pool):null;
+}
+function combatVictory(c,state){
+  /* state is created once, then replayed verbatim on language switches */
+  if(!state){
+    const goldGain=(c.kind==="boss"?rand(70,95):c.kind==="elite"?rand(35,55):rand(16,30))+(hasRelic("coinpurse")?12:0);
+    G.gold+=goldGain;SFX.coin();updateHUD();
+    const choices=[];
+    for(const preferred of [true,true,false]){
+      let id=randomCardId(preferred),guard=0;
+      while(choices.includes(id)&&guard++<20)id=randomCardId(preferred);
+      choices.push(id);
+    }
+    const relic=(c.kind!=="normal")?randomRelic():null;
+    if(relic&&!G.relics.includes(relic)){G.relics.push(relic);updateHUD();}
+    state={goldGain,choices,relic,isBoss:c.kind==="boss"};
+  }
+  const {goldGain,choices,relic,isBoss}=state;
+  RERENDER=()=>combatVictory(c,state);
+  screen(`
+    <h2 class="sec">${t("victory")}</h2>
+    <div class="secsub">${t("victorySub",enemyName(c.enemy.id),goldGain,G.hp,G.maxHp)}</div>
+    ${relic?`<div style="color:var(--gold2);letter-spacing:3px;font-weight:800">${t("gotRelic")}</div>
+      <div class="relicrow">${relicHTML(relic,false)}</div>`:""}
+    <div style="color:#cdd9ff;letter-spacing:3px;margin:8px 0 16px;font-weight:800">${t("chooseCard")}</div>
+    <div class="row" id="reward-cards">${choices.map(id=>cardHTML(makeCard(id),"static")).join("")}</div>
+    <div style="height:22px"></div>
+    <button class="ghostbtn" id="btn-skip">${t("skipCard")}</button>`);
+  const proceed=()=>{
+    G.combat=null;
+    if(isBoss){
+      if(G.act>=2){showEnd(true);return;}
+      toast(t("enterAct",actName(G.act+1)));
+      G.hp=clamp(G.hp+Math.ceil(G.maxHp*0.25),0,G.maxHp);
+      startAct(G.act+1);
+    }else showMap();
+  };
+  document.querySelectorAll("#reward-cards .card").forEach((el,i)=>{
+    el.onclick=()=>{G.deck.push(makeCard(choices[i]));SFX.buff();toast(t("cardAdded",cardName(choices[i])));proceed();};
+  });
+  $("#btn-skip").onclick=()=>{SFX.click();proceed();};
+}
+/* ================= Shop ================= */
+function priceOf(base){return hasRelic("luckyclover")?Math.ceil(base*0.75):base;}
+function showShop(){
+  const cardIds=[];
+  for(const preferred of [true,true,true,false]){
+    let id=randomCardId(preferred),guard=0;
+    while(cardIds.includes(id)&&guard++<20)id=randomCardId(preferred);
+    cardIds.push(id);
+  }
+  const relicIds=[randomRelic(),randomRelic()].filter(Boolean);
+  const sold=new Set();
+  const render=()=>{
+    RERENDER=render;
+    screen(`
+    <div class="panel">
+      <div>${figureSVG("merchant",118)}</div>
+      <h2 class="sec">${t("shopTitle")}</h2>
+      <p>${t("shopQuote",G.gold)}</p>
+      <div class="row" id="shop-cards">${cardIds.map((id,i)=>{
+        const p=priceOf(CARDS[id].rarity==="rare"?150:CARDS[id].rarity==="uncommon"?95:60);
+        return `<div class="shopitem">${cardHTML(makeCard(id),"static"+(sold.has("c"+i)?" soldout":""),p)}</div>`;
+      }).join("")}</div>
+      <div class="relicrow" id="shop-relics">${relicIds.map((id,i)=>{
+        const p=priceOf(160);
+        return `<div class="relic" data-i="${i}" style="${sold.has("r"+i)?"opacity:.4;pointer-events:none":""}">
+          <div class="ric">${RELIC_META[id].icon}</div><h4>${relicName(id)}</h4><p>${relicDesc(id)}</p>
+          <p style="color:var(--gold2);font-weight:900;margin-top:8px!important">◉ ${p}</p></div>`;
+      }).join("")}</div>
+      <button class="choicebtn" id="shop-remove" ${G.gold<priceOf(G.removeCost)||G.deck.length<=5?"disabled":""}>
+        ${t("shopRemove")}<small>${t("shopRemoveSub",priceOf(G.removeCost))}</small></button>
+      <button class="choicebtn" id="shop-heal" ${G.gold<priceOf(50)||G.hp>=G.maxHp?"disabled":""}>
+        ${t("shopHeal")}<small>${t("shopHealSub",priceOf(50))}</small></button>
+      <div style="height:10px"></div>
+      <button class="bigbtn" id="shop-leave">${t("shopLeave")}</button>
+    </div>`);
+    document.querySelectorAll("#shop-cards .card").forEach((el,i)=>{
+      el.onclick=()=>{
+        const p=priceOf(CARDS[cardIds[i]].rarity==="rare"?150:CARDS[cardIds[i]].rarity==="uncommon"?95:60);
+        if(G.gold<p){toast(t("noGold"));SFX.hurt();return;}
+        G.gold-=p;sold.add("c"+i);G.deck.push(makeCard(cardIds[i]));SFX.coin();updateHUD();
+        toast(t("bought",cardName(cardIds[i])));render();
+      };
+    });
+    document.querySelectorAll("#shop-relics .relic").forEach(el=>{
+      el.onclick=()=>{
+        const i=+el.dataset.i,p=priceOf(160);
+        if(G.gold<p){toast(t("noGold"));SFX.hurt();return;}
+        G.gold-=p;sold.add("r"+i);G.relics.push(relicIds[i]);SFX.coin();updateHUD();
+        toast(t("relicGot",relicName(relicIds[i])));render();
+      };
+    });
+    const rm=$("#shop-remove");if(rm)rm.onclick=()=>pickCardFromDeck(t("pickRemove"),card=>{
+      G.gold-=priceOf(G.removeCost);G.removeCost+=25;
+      G.deck=G.deck.filter(x=>x.uid!==card.uid);SFX.coin();updateHUD();
+      toast(t("removed",cardName(card.id)));render();
+    });
+    const hl=$("#shop-heal");if(hl)hl.onclick=()=>{
+      G.gold-=priceOf(50);G.hp=clamp(G.hp+Math.ceil(G.maxHp*0.25),0,G.maxHp);
+      SFX.heal();updateHUD();toast(t("healed"));render();
+    };
+    $("#shop-leave").onclick=()=>{SFX.click();showMap();};
+  };
+  render();
+}
+function pickCardFromDeck(title,cb,filter){
+  const list=G.deck.filter(filter||(()=>true));
+  if(!list.length){toast(t("noPickable"));return;}
+  showModal(`<h3>${title}</h3><div class="deckgrid">${list.map(c=>cardHTML(c,"static")).join("")}</div>
+    <br><button class="ghostbtn" onclick="closeModal()">${t("cancel")}</button>`);
+  document.querySelectorAll("#modalbox .card").forEach(el=>{
+    el.onclick=()=>{const card=G.deck.find(x=>x.uid===+el.dataset.uid);closeModal();cb(card);};
+  });
+}
+/* ================= Rest site ================= */
+function showRest(){
+  RERENDER=showRest;
+  const healAmt=Math.ceil(G.maxHp*0.3);
+  screen(`
+  <div class="panel">
+    <div>${figureSVG("camp",118)}</div>
+    <h2 class="sec">${t("restTitle")}</h2>
+    <p>${t("restText",G.hp,G.maxHp)}</p>
+    <button class="choicebtn" id="rest-heal" ${G.hp>=G.maxHp?"disabled":""}>${t("restHeal")}<small>${t("restHealSub",healAmt)}</small></button>
+    <button class="choicebtn" id="rest-upgrade">${t("restForge")}<small>${t("restForgeSub")}</small></button>
+    <button class="choicebtn" id="rest-leave">${t("restLeave")}<small>${t("restLeaveSub")}</small></button>
+  </div>`);
+  $("#rest-heal").onclick=()=>{G.hp=clamp(G.hp+healAmt,0,G.maxHp);SFX.heal();updateHUD();toast(t("healedAmt",healAmt));showMap();};
+  $("#rest-upgrade").onclick=()=>pickCardFromDeck(t("pickUpgrade"),card=>{
+    card.up=true;SFX.buff();toast(t("upgraded",cardName(card.id)));showMap();
+  },c=>!c.up);
+  $("#rest-leave").onclick=()=>{SFX.click();showMap();};
+}
+/* ================= Random events ================= */
+/* Event choices return {en, zh} result text so a language switch replays cleanly */
+const L=(en,zh)=>({en,zh});
+const EVENTS=[
+ {icon:"☄",title:"坠落的流星",titleEn:"The Fallen Meteor",
+  text:"一颗流星坠落在你面前，核心还散发着温热的星光。",
+  textEn:"A meteor has crashed before you, its core still warm with starlight.",choices:[
+   {label:"✋ 触碰星核",labelEn:"✋ Touch the core",sub:"获得一件随机遗物，但受到 8 点伤害",
+    subEn:"Gain a random relic, but take 8 damage",
+    fx:()=>{G.hp=clamp(G.hp-8,1,G.maxHp);const r=randomRelic();
+      if(r){G.relics.push(r);return L(`You gained the relic ${RELIC_META[r].icon} ${relicName(r)} — and singed your hand.`,
+        `获得遗物 ${RELIC_META[r].icon} ${RELICS[r].name}，手被烫伤了。`);}
+      return L("The core went dark. Nothing happened.","星核熄灭了，什么也没发生。");}},
+   {label:"➤ 绕道而行",labelEn:"➤ Walk around it",sub:"什么都不做",subEn:"Do nothing",
+    fx:()=>L("You wisely give it a wide berth.","你明智地绕开了它。")}]},
+ {icon:"✧",title:"星尘精灵",titleEn:"The Stardust Sprite",
+  text:"一只小精灵绕着你飞舞：「用金币换我的祝福吧！」",
+  textEn:"A tiny sprite circles you: “Trade gold for my blessing!”",choices:[
+   {label:"◉ 支付 40 金币",labelEn:"◉ Pay 40 gold",sub:"恢复 30% 生命并升级一张随机卡牌",
+    subEn:"Heal 30% HP and upgrade a random card",need:()=>G.gold>=40,
+    fx:()=>{G.gold-=40;G.hp=clamp(G.hp+Math.ceil(G.maxHp*0.3),0,G.maxHp);
+      const pool=G.deck.filter(c=>!c.up);if(pool.length)pick(pool).up=true;
+      return L("The sprite's blessing warms you through.","精灵的祝福温暖了你。");}},
+   {label:"✕ 拒绝",labelEn:"✕ Refuse",sub:"精灵气鼓鼓地飞走了",subEn:"The sprite huffs and flies away",
+    fx:()=>L("The sprite vanishes into the starlight.","精灵消失在星光中。")}]},
+ {icon:"▤",title:"古代星图残卷",titleEn:"Ancient Star-Chart Fragment",
+  text:"残卷上记载着失传的卡牌技艺，研读需要耗费心神。",
+  textEn:"The fragment records a lost card technique — studying it will strain your mind.",choices:[
+   {label:"▤ 研读残卷",labelEn:"▤ Study the fragment",sub:"随机获得一张稀有卡牌，失去 6 点生命",
+    subEn:"Gain a random rare card, lose 6 HP",
+    fx:()=>{G.hp=clamp(G.hp-6,1,G.maxHp);
+      const rares=Object.keys(CARDS).filter(id=>CARDS[id].rarity==="rare");
+      const id=pick(rares);G.deck.push(makeCard(id));
+      return L(`You learned the rare card ${CARD_META[id].art} ${CARD_META[id].en}!`,
+        `学会了稀有卡牌 ${CARD_META[id].art} ${CARDS[id].name}！`);}},
+   {label:"◉ 卖给商人",labelEn:"◉ Sell it to a merchant",sub:"获得 60 金币",subEn:"Gain 60 gold",
+    fx:()=>{G.gold+=60;return L("The merchant pays without haggling.","商人爽快地付了钱。");}}]},
+ {icon:"⚄",title:"命运骰子",titleEn:"The Die of Fate",
+  text:"一颗巨大的骰子挡在路中间，上面刻着：「掷出你的命运。」",
+  textEn:"A giant die blocks the path, carved with the words: “Roll your fate.”",choices:[
+   {label:"⚄ 掷骰子",labelEn:"⚄ Roll the die",sub:"随机：金币 / 治疗 / 受伤 / 升级卡牌",
+    subEn:"Random: gold / healing / injury / card upgrade",
+    fx:()=>{const r=rand(1,4);
+      if(r===1){G.gold+=80;return L("♛ The treasure face! Gain 80 gold.","♛ 掷出了宝藏面！获得 80 金币。");}
+      if(r===2){G.hp=clamp(G.hp+20,0,G.maxHp);return L("✚ The healing face! Restore 20 HP.","✚ 掷出了治愈面！恢复 20 点生命。");}
+      if(r===3){G.hp=clamp(G.hp-10,1,G.maxHp);return L("✺ The die lands on you! Lose 10 HP.","✺ 骰子砸中了你！失去 10 点生命。");}
+      const pool=G.deck.filter(c=>!c.up);
+      if(pool.length){const c=pick(pool);c.up=true;
+        return L(`⚒ The forge face! ${CARD_META[c.id].en} upgraded.`,`⚒ 掷出了锻造面！${CARDS[c.id].name} 已升级。`);}
+      return L("Nothing happens.","什么也没发生。");}},
+   {label:"➤ 不理它",labelEn:"➤ Ignore it",sub:"稳妥地离开",subEn:"Leave safely",
+    fx:()=>L("The die keeps turning slowly behind you.","骰子在你身后缓缓转动。")}]},
+ {icon:"♞",title:"无名剑冢",titleEn:"The Nameless Sword Tomb",
+  text:"剑冢中插满了旅人的武器。献上一张卡牌，或许能换来力量。",
+  textEn:"Weapons of fallen travelers stand planted here. Sacrifice a card, and power may answer.",choices:[
+   {id:"sacrifice",label:"✕ 献祭一张牌",labelEn:"✕ Sacrifice a card",sub:"移除一张牌，并获得 50 金币",
+    subEn:"Remove a card and gain 50 gold",need:()=>G.deck.length>5,fx:()=>L("","")},
+   {label:"✦ 鞠躬离开",labelEn:"✦ Bow and leave",sub:"向先行者致敬",subEn:"Honor those who came before",
+    fx:()=>L("You walk on with respect in your heart.","你带着敬意继续前行。")}]},
+];
+function showEvent(ev,result){
+  ev=ev||pick(EVENTS);
+  RERENDER=()=>showEvent(ev,result);
+  const title=LANG==="en"?ev.titleEn:ev.title;
+  if(result){
+    screen(`<div class="panel"><div class="bigbadge">${ev.icon}</div><h2 class="sec">${title}</h2>
+      <p>${result[LANG]}</p><button class="bigbtn" id="ev-go">${t("eventGo")}</button></div>`);
+    $("#ev-go").onclick=()=>{SFX.click();showMap();};
+    return;
+  }
+  screen(`
+  <div class="panel">
+    <div class="bigbadge">${ev.icon}</div>
+    <h2 class="sec">${title}</h2>
+    <p>${LANG==="en"?ev.textEn:ev.text}</p>
+    ${ev.choices.map((ch,i)=>`<button class="choicebtn" data-i="${i}" ${ch.need&&!ch.need()?"disabled":""}>${LANG==="en"?ch.labelEn:ch.label}<small>${LANG==="en"?ch.subEn:ch.sub}</small></button>`).join("")}
+  </div>`);
+  document.querySelectorAll(".choicebtn").forEach(el=>el.onclick=()=>{
+    const ch=ev.choices[+el.dataset.i];
+    if(ch.id==="sacrifice"){
+      pickCardFromDeck(t("pickSacrifice"),card=>{
+        G.deck=G.deck.filter(x=>x.uid!==card.uid);G.gold+=50;SFX.coin();updateHUD();
+        toast(t("sacrificed",cardName(card.id)));showMap();
+      });
+      return;
+    }
+    const res=ch.fx();SFX.buff();updateHUD();
+    showEvent(ev,res);
+  });
+}
+/* ================= Run summary ================= */
+function showEnd(won){
+  if(won)SFX.win();
+  RERENDER=()=>showEnd(won);
+  const score=G.floor*10+G.kills*25+G.gold+G.deck.length*5+(won?500:0);
+  screen(`
+    <div style="animation:bob 2.4s ease-in-out infinite">${figureSVG(won?"star":"boss3",150)}</div>
+    <h1 class="title" style="font-size:52px">${t(won?"endWin":"endLose")}</h1>
+    <p class="lore">${won?t("endWinText",charName(G.char)):t("endLoseText",charName(G.char),actName(G.act))}</p>
+    <div class="endstats">
+      <div><b>${G.floor}</b><span>${t("statSteps")}</span></div>
+      <div><b>${G.kills}</b><span>${t("statKills")}</span></div>
+      <div><b>${G.deck.length}</b><span>${t("statDeck")}</span></div>
+      <div><b>${G.relics.length}</b><span>${t("statRelics")}</span></div>
+      <div><b>${score}</b><span>${t("statScore")}</span></div>
+    </div>
+    <button class="bigbtn" id="btn-again">${t("again")}</button>
+    <div style="height:14px"></div>
+    <button class="ghostbtn" id="btn-home">${t("home")}</button>`);
+  $("#btn-again").onclick=()=>{SFX.buff();showChars();};
+  $("#btn-home").onclick=()=>{SFX.click();showStart();};
+}
+/* ================= Boot ================= */
+applyStatic();
+showStart();
+</script>
+</body>
+</html>
